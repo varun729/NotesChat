@@ -1,0 +1,213 @@
+package dev.noteschat.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import dev.noteschat.ChatController
+import dev.noteschat.R
+import dev.noteschat.VoiceState
+import dev.noteschat.core.Recordings
+import dev.noteschat.core.Speech
+import dev.noteschat.llm.Player
+import java.io.File
+
+@Composable
+internal fun Composer(ready: Boolean, busy: Boolean, controller: ChatController) {
+    val context = LocalContext.current
+    val voice by controller.voice.collectAsState()
+    val transcript by controller.transcript.collectAsState()
+    val keep by controller.keepRecording.collectAsState()
+    val recording by controller.recording.collectAsState()
+    val problem by controller.voiceProblem.collectAsState()
+    val askMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) controller.listen() else controller.microphoneRefused()
+    }
+    InputBar(
+        ready = ready,
+        busy = busy,
+        voice = voice,
+        transcript = transcript,
+        problem = problem,
+        onTranscriptTaken = controller::transcriptTaken,
+        onSend = controller::send,
+        onStop = controller::stop,
+        onSpeak = {
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) controller.listen()
+            else askMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+        },
+        onSpeechDone = controller::finishListening,
+        onSpeechCancel = controller::cancelListening,
+        keep = keep,
+        onKeep = controller::keepRecording,
+        recording = recording,
+        player = controller.player,
+        onRemoveRecording = controller::removeRecording,
+    )
+}
+
+/** Speech arrives here as ordinary text to edit. Only the Send button passes it on. */
+@Composable
+internal fun InputBar(
+    ready: Boolean,
+    busy: Boolean,
+    voice: VoiceState,
+    transcript: String?,
+    problem: String?,
+    onTranscriptTaken: () -> Unit,
+    onSend: (String) -> Unit,
+    onStop: () -> Unit,
+    onSpeak: () -> Unit,
+    onSpeechDone: () -> Unit,
+    onSpeechCancel: () -> Unit,
+    keep: Boolean,
+    onKeep: (Boolean) -> Unit,
+    recording: File?,
+    player: Player,
+    onRemoveRecording: () -> Unit,
+) {
+    var text by rememberSaveable { mutableStateOf("") }
+    var spoken by rememberSaveable { mutableStateOf(false) }
+    var askRemove by rememberSaveable { mutableStateOf(false) }
+    var askDiscard by rememberSaveable { mutableStateOf(false) }
+    if (askRemove && recording != null) {
+        DeleteRecordingDialog("Delete this recording?", "It has not been saved in a note.", "Delete recording", onClose = { askRemove = false }, onRemoveRecording)
+    }
+    if (askDiscard && voice is VoiceState.Listening) {
+        DeleteRecordingDialog("Discard this recording?", "Recording goes on until you choose.", "Discard", onClose = { askDiscard = false }, onSpeechCancel)
+    }
+    LaunchedEffect(transcript) {
+        if (transcript != null) {
+            text = if (text.isBlank()) transcript else "${text.trimEnd()} $transcript"
+            spoken = true
+            onTranscriptTaken()
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 4.dp)) {
+        val note = if (spoken && text.isNotBlank()) "Written from speech. Check it and fix any mistakes, then send." else problem
+        if (note != null && voice == VoiceState.Idle) {
+            Text(
+                note,
+                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                color = if (spoken) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        if (recording != null && voice == VoiceState.Idle) {
+            Row(Modifier.padding(start = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlayButton(recording, player, modifier = Modifier.weight(1f))
+                IconButton(onClick = { askRemove = true }, enabled = !busy) {
+                    Icon(painterResource(R.drawable.ic_close), contentDescription = "Remove recording")
+                }
+            }
+        }
+        when (voice) {
+            is VoiceState.Listening -> Column {
+                val limit = if (keep && voice.mayKeep) Recordings.MAX_SECONDS else Speech.MAX_SECONDS
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Listening  ${clock(voice.seconds)}" + if (voice.seconds >= limit - 30) " of ${clock(limit)}" else "",
+                        Modifier.weight(1f).padding(start = 12.dp),
+                    )
+                    TextButton(onClick = { if (keep && voice.mayKeep) askDiscard = true else onSpeechCancel() }) { Text("Cancel") }
+                    Button(onClick = onSpeechDone) { Text("Done") }
+                }
+                if (voice.mayKeep) {
+                    // Too late to start keeping it once it is longer than a kept recording may be.
+                    val possible = keep || voice.seconds < Recordings.MAX_SECONDS
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Keep the recording, up to ${Recordings.MAX_SECONDS} seconds", Modifier.weight(1f).padding(start = 12.dp))
+                        Switch(checked = keep, onCheckedChange = onKeep, enabled = possible)
+                    }
+                }
+            }
+            VoiceState.Writing -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Writing down what you said")
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                TextButton(onClick = onSpeechCancel) { Text("Cancel") }
+            }
+            VoiceState.Idle -> Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        text = it
+                        if (it.isBlank()) spoken = false
+                    },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Write, ask or speak") },
+                    trailingIcon = {
+                        IconButton(onClick = onSpeak, enabled = ready && !busy) {
+                            Icon(painterResource(R.drawable.ic_mic), contentDescription = "Speak")
+                        }
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    maxLines = 8,
+                )
+                if (busy) {
+                    FilledIconButton(onClick = onStop, modifier = Modifier.padding(bottom = 4.dp)) {
+                        Icon(painterResource(R.drawable.ic_stop), contentDescription = "Stop")
+                    }
+                } else {
+                    FilledIconButton(
+                        onClick = {
+                            onSend(text)
+                            text = ""
+                            spoken = false
+                        },
+                        enabled = if (text.isBlank()) recording != null else ready,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_send), contentDescription = "Send")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteRecordingDialog(title: String, text: String, action: String, onClose: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = {
+            TextButton(onClick = {
+                onClose()
+                onConfirm()
+            }) { Text(action, color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Keep") } },
+    )
+}

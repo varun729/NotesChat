@@ -1,0 +1,660 @@
+package dev.noteschat
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Environment
+import android.util.Log
+import dev.noteschat.core.Agent
+import dev.noteschat.core.Card
+import dev.noteschat.core.Change
+import dev.noteschat.core.ChangeApplier
+import dev.noteschat.core.Confirmation
+import dev.noteschat.core.EditableNotes
+import dev.noteschat.core.InstructionStore
+import dev.noteschat.core.Kind
+import dev.noteschat.core.Note
+import dev.noteschat.core.ProposalStatus
+import dev.noteschat.core.Recordings
+import dev.noteschat.core.Speech
+import dev.noteschat.core.VaultNotes
+import dev.noteschat.core.WithInstructions
+import dev.noteschat.core.describe
+import dev.noteschat.data.ChatMessage
+import dev.noteschat.data.NotesDb
+import dev.noteschat.llm.GemmaEngine
+import dev.noteschat.llm.ModelFile
+import dev.noteschat.llm.Player
+import dev.noteschat.llm.Recorder
+import java.io.File
+import java.io.IOException
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+sealed interface ModelState {
+    data object Checking : ModelState
+    data class Missing(val error: String? = null) : ModelState
+    data class Downloading(val bytes: Long, val note: String?) : ModelState
+    data object Loading : ModelState
+    data object Ready : ModelState
+    data class Failed(val error: String) : ModelState
+}
+
+sealed interface VoiceState {
+    data object Idle : VoiceState
+    /** [mayKeep] is false when a recording is already waiting to be sent. */
+    data class Listening(val seconds: Int, val mayKeep: Boolean = true) : VoiceState
+    data object Writing : VoiceState
+}
+
+/** Holds the app's state for as long as the process lives. */
+class ChatController(private val context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val db = NotesDb(context)
+    private val settings = context.getSharedPreferences("notes", Context.MODE_PRIVATE)
+    private val instructionFile = context.getSharedPreferences("instructions", Context.MODE_PRIVATE)
+    private val _instructions = MutableStateFlow(instructionFile.getString(INSTRUCTIONS, "").orEmpty())
+
+    /** The user's standing instructions, one per line. They are added to the model's system prompt. */
+    val instructions: StateFlow<String> = _instructions.asStateFlow()
+    private val instructionStore = object : InstructionStore {
+        override var text: String
+            get() = _instructions.value
+            set(value) {
+                instructionFile.edit().putString(INSTRUCTIONS, value).commit()
+                _instructions.value = value
+            }
+    }
+    private val _vault = MutableStateFlow(settings.getString(VAULT, null))
+
+    /** The path of the Obsidian vault in use, or null when the notes are kept inside this app. */
+    val vault: StateFlow<String?> = _vault.asStateFlow()
+    @Volatile private var store: EditableNotes = openStore()
+    @Volatile private var recordings: Recordings = openRecordings()
+    private val modelFile = ModelFile(context)
+
+    /** Held while the engine is loading, answering or closing. */
+    private val engineLock = Mutex()
+    @Volatile private var engine: GemmaEngine? = null
+    private var modelJob: Job? = null
+    private var releaseJob: Job? = null
+    @Volatile private var foreground = false
+
+    /** Decisions the model has not heard about yet. */
+    private val events = mutableListOf<String>()
+
+    private val _model = MutableStateFlow<ModelState>(ModelState.Checking)
+    val model: StateFlow<ModelState> = _model.asStateFlow()
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
+    private val _notes = MutableStateFlow<List<Note>>(emptyList())
+    val notes: StateFlow<List<Note>> = _notes.asStateFlow()
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+    private val _kind = MutableStateFlow<Kind?>(null)
+
+    /** What the message being answered was understood as. Null until that is decided. */
+    val kind: StateFlow<Kind?> = _kind.asStateFlow()
+    private val _speed = MutableStateFlow<String?>(null)
+    val speed: StateFlow<String?> = _speed.asStateFlow()
+
+    private val recorder = Recorder()
+    @Volatile private var discardSpeech = false
+    private val _voice = MutableStateFlow<VoiceState>(VoiceState.Idle)
+    val voice: StateFlow<VoiceState> = _voice.asStateFlow()
+    private val _transcript = MutableStateFlow<String?>(null)
+
+    /** Recognised speech, waiting to be put in the input box. It is never sent from here. */
+    val transcript: StateFlow<String?> = _transcript.asStateFlow()
+    private val _voiceProblem = MutableStateFlow<String?>(null)
+    val voiceProblem: StateFlow<String?> = _voiceProblem.asStateFlow()
+    private val _keepRecording = MutableStateFlow(settings.getBoolean(KEEP, false))
+
+    /** Whether the sound is kept with the note. Such a recording is limited to 30 seconds. */
+    val keepRecording: StateFlow<Boolean> = _keepRecording.asStateFlow()
+    private val unsentFolder = File(context.filesDir, "unsent")
+    private val _recording = MutableStateFlow(unsentFolder.listFiles()?.firstOrNull())
+
+    /** A recording that goes with the next message. It is a file, so it outlives the app being closed. */
+    val recording: StateFlow<File?> = _recording.asStateFlow()
+    val player = Player()
+
+    val hasLowMemory: Boolean = ActivityManager.MemoryInfo().let { info ->
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
+        info.totalMem < 10_000_000_000
+    }
+
+    /** New messages wait for this. Otherwise one could be stored first, and then appear twice. */
+    private val historyLoaded = scope.launch { synchronized(_messages) { _messages.value = db.messages(300) } }
+
+    init {
+        // Gets the changed system prompt ready while the user reads, instead of at the next message.
+        scope.launch {
+            _instructions.drop(1).collectLatest { text ->
+                engineLock.withLock {
+                    try {
+                        engine?.prepare(text)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "The instructions will be prepared with the next message", e)
+                    }
+                }
+            }
+        }
+    }
+
+    // Model
+
+    @Synchronized
+    fun onForeground() {
+        foreground = true
+        releaseJob?.cancel()
+        scope.launch { refreshNotes() } // The vault may have been edited in Obsidian.
+        if (engine == null && modelJob?.isActive != true) modelJob = scope.launch { prepareModel() }
+    }
+
+    /** The model occupies several gigabytes, so give them back once the app has been unused for a while. */
+    @Synchronized
+    fun onBackground() {
+        foreground = false
+        recorder.stop()
+        player.stop()
+        releaseJob?.cancel()
+        releaseJob = scope.launch {
+            delay(5 * 60_000)
+            release()
+        }
+    }
+
+    fun release() {
+        scope.launch {
+            engineLock.withLock {
+                val current = engine
+                if (foreground || current == null) return@withLock
+                engine = null
+                _model.value = ModelState.Checking
+                current.close()
+            }
+        }
+    }
+
+    @Synchronized
+    fun download(allowMobileData: Boolean) {
+        if (modelJob?.isActive == true) return
+        modelJob = scope.launch {
+            try {
+                modelFile.start(allowMobileData)
+            } catch (e: Exception) {
+                _model.value = ModelState.Missing(e.message)
+                return@launch
+            }
+            prepareModel()
+        }
+    }
+
+    @Synchronized
+    fun cancelDownload() {
+        modelJob?.cancel()
+        modelJob = scope.launch {
+            modelFile.cancel()
+            _model.value = ModelState.Missing()
+        }
+    }
+
+    private suspend fun prepareModel() {
+        while (true) {
+            val status = try {
+                modelFile.poll()
+            } catch (e: IllegalStateException) {
+                ModelFile.Status.Failed(e.message ?: "Phone storage is not available")
+            }
+            when (status) {
+                ModelFile.Status.Done -> break
+                ModelFile.Status.None -> return _model.emit(ModelState.Missing())
+                is ModelFile.Status.Failed -> return _model.emit(ModelState.Missing(status.message))
+                is ModelFile.Status.Running -> _model.value = ModelState.Downloading(status.bytes, status.note)
+            }
+            delay(1000)
+        }
+        engineLock.withLock {
+            if (engine != null) return
+            _model.value = ModelState.Loading
+            _model.value = try {
+                engine = GemmaEngine.load(modelFile.file.path, _instructions.value)
+                ModelState.Ready
+            } catch (e: Throwable) { // Includes a missing native library.
+                Log.e(TAG, "Model did not load", e)
+                ModelState.Failed(e.message ?: "Unknown error")
+            }
+        }
+    }
+
+    // Speech
+
+    /** Records and writes down speech. The result only goes to the input box, where the user checks and sends it. */
+    fun listen() {
+        if (engine == null || !_busy.compareAndSet(false, true)) return
+        discardSpeech = false
+        player.stop()
+        _voiceProblem.value = null
+        val mayKeep = _recording.value == null // One message carries one recording.
+        _voice.value = VoiceState.Listening(0, mayKeep)
+        recorder.prepare()
+        scope.launch {
+            try {
+                val sound = recorder.record(
+                    limit = { if (mayKeep && _keepRecording.value) Recordings.MAX_SECONDS else Speech.MAX_SECONDS },
+                    onSecond = { _voice.value = VoiceState.Listening(it, mayKeep) },
+                )
+                if (discardSpeech) return@launch
+                // Kept before the words are recognised, so that it is safe whatever happens next.
+                val kept = mayKeep && _keepRecording.value && sound.size <= (Recordings.MAX_SECONDS + 1) * Speech.RATE
+                if (kept) {
+                    unsentFolder.mkdirs()
+                    val file = File(unsentFolder, Recordings.fileName(LocalDateTime.now()))
+                    file.writeBytes(Speech.wav(sound, sound.indices))
+                    _recording.value = file
+                }
+                _voice.value = VoiceState.Writing
+                val text = if (Speech.isSilent(sound)) "" else engineLock.withLock { engine?.transcribe(sound) }.orEmpty()
+                if (discardSpeech) return@launch // A recording already stored stays, until the user removes it.
+                if (text.isEmpty()) _voiceProblem.value =
+                    if (kept) "No speech was heard, but you can still save the recording." else "No speech was heard. Try again closer to the phone."
+                else _transcript.value = text
+            } catch (_: CancellationException) {
+                // The user cancelled. A recording already stored stays.
+            } catch (e: Exception) {
+                Log.e(TAG, "Speech failed", e)
+                _voiceProblem.value = "The speech could not be written down: ${e.message}"
+            } finally {
+                _voice.value = VoiceState.Idle
+                _busy.value = false
+            }
+        }
+    }
+
+    fun finishListening() = recorder.stop()
+
+    /** Stops listening or writing down. Never deletes a recording that is already stored. */
+    fun cancelListening() {
+        discardSpeech = true
+        recorder.stop()
+        engine?.stop()
+    }
+
+    fun transcriptTaken() {
+        _transcript.value = null
+    }
+
+    fun keepRecording(keep: Boolean) {
+        settings.edit().putBoolean(KEEP, keep).apply()
+        _keepRecording.value = keep
+    }
+
+    /** Deletes the recording that has not been sent yet. Call only after the user confirmed it. */
+    fun removeRecording() {
+        player.stop()
+        _recording.value?.delete()
+        _recording.value = null
+    }
+
+    fun findRecording(name: String): File? = recordings.find(name)
+
+    fun microphoneRefused() {
+        _voiceProblem.value = "To speak notes, allow the microphone for Notes Chat in Android's settings."
+    }
+
+    // Chat
+
+    fun send(input: String) = send(input, _recording.value)
+
+    /** Asks the model for a new wording. It only takes effect once the user confirms it. */
+    fun reorganiseInstructions() = send("Reorganise my rules into one coherent paragraph. Keep every rule.", null)
+
+    private fun send(input: String, sound: File?) {
+        val text = input.trim()
+        if ((text.isEmpty() && sound == null) || !_busy.compareAndSet(false, true)) return
+        player.stop()
+        scope.launch {
+            try {
+                historyLoaded.join()
+                val earlier = _messages.value
+                add(db.insertMessage(true, text.ifEmpty { "(voice recording)" }))
+                // A recording that is waiting does not belong to a typed "yes" or "no", so it stays.
+                if (text.isNotEmpty() && answerConfirmation(text, earlier)) return@launch
+                val link = sound?.let { recordings.save(it) }
+                if (sound != null) _recording.value = null
+                if (text.isNotEmpty()) answer(text, earlier, link) else add(db.insertMessage(false, "The recording is saved."))
+                if (link != null) keepInNote(text, link)
+            } catch (e: IOException) {
+                Log.e(TAG, "The recording was not saved", e)
+                add(db.insertMessage(false, "The recording could not be saved: ${e.message}"))
+            } catch (e: Exception) {
+                Log.e(TAG, "Message failed", e)
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun stop() {
+        engine?.stop()
+    }
+
+    /** If the model put the text of a kept recording in no note, it goes to a note for recordings. */
+    private fun keepInNote(text: String, link: String) {
+        val reply = _messages.value.last()
+        if (reply.cards.any { it is Card.Added && link in it.text }) return
+        val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH))
+        val body = "$time${if (text.isEmpty()) "" else ": $text"}\n$link"
+        val existing = voiceNotes()
+        val note = addToVoiceNotes(body)
+        val card = Card.Added(UUID.randomUUID().toString(), note.id, note.title, body, createdNote = existing == null)
+        edit(reply.id) {
+            val said = it.text.removeSuffix(Agent.NOTHING_DONE).trim()
+            it.copy(text = if (text.isEmpty()) said else "$said\n\nThe recording is in \"$VOICE_NOTES\".", cards = it.cards + card)
+        }
+        refreshNotes()
+    }
+
+    private fun voiceNotes() = store.all().firstOrNull { it.title.equals(VOICE_NOTES, ignoreCase = true) }
+
+    private fun addToVoiceNotes(body: String): Note =
+        voiceNotes()?.let { store.append(it.id, body) } ?: store.create(VOICE_NOTES, body)
+
+    private fun unused(names: List<String>): List<String> {
+        val notes = store.all()
+        return names.filter { name -> notes.none { name in it.body } && recordings.find(name) != null }
+    }
+
+    /** After text was removed from a note: asks what to do with recordings that no note uses any more. */
+    private fun askAboutRecordings(removed: String): List<Card> = try {
+        unused(Recordings.names(removed)).takeIf { it.isNotEmpty() }
+            ?.let { listOf(Card.Recording(UUID.randomUUID().toString(), it)) }.orEmpty()
+    } catch (e: IOException) {
+        Log.w(TAG, "Recordings were left in place", e)
+        emptyList()
+    }
+
+    /** The only path that deletes a recording of a note: the user's answer to the card about it. */
+    fun answerRecording(messageId: Long, cardId: String, delete: Boolean) {
+        scope.launch {
+            edit(messageId) { message ->
+                message.copy(cards = message.cards.map { if (it is Card.Recording && it.id == cardId) settle(it, delete) else it })
+            }
+            refreshNotes()
+        }
+    }
+
+    private fun settle(card: Card.Recording, delete: Boolean): Card.Recording {
+        if (card.status != ProposalStatus.PENDING) return card
+        try {
+            val names = unused(card.names)
+            if (names.isEmpty()) return card.copy(status = ProposalStatus.OUTDATED)
+            if (delete) {
+                player.stop()
+                // Not "any", so that each one is tried. If one can't be deleted, the question stays.
+                return if (names.map(recordings::remove).all { it }) card.copy(status = ProposalStatus.APPLIED) else card
+            }
+            addToVoiceNotes(names.joinToString("\n") { "![[$it]]" })
+            return card.copy(status = ProposalStatus.DECLINED)
+        } catch (e: IOException) {
+            Log.w(TAG, "The recording was left in place", e)
+            return card
+        }
+    }
+
+    private suspend fun answer(text: String, earlier: List<ChatMessage>, recording: String?) = engineLock.withLock {
+        val reply = db.insertMessage(false, "")
+        add(reply)
+        val gemma = engine
+        if (gemma == null) {
+            edit(reply.id) { it.copy(text = "The model isn't loaded yet. Please try again in a moment.") }
+            return@withLock
+        }
+        val heard = synchronized(events) { events.toList().also { events.clear() } }
+        val pending = earlier.flatMap { it.cards }.filterIsInstance<Card.Proposal>()
+            .filter { it.status == ProposalStatus.PENDING }.map { it.change }
+        val final = try {
+            gemma.beginTurn(
+                recentChat = earlier.takeLast(4).map { "${if (it.fromUser) "User" else "You"}: ${it.text.take(300)}" },
+                currentInstructions = _instructions.value,
+            )
+            _kind.value = null
+            Agent(gemma, store, decider = gemma).run(
+                message = text,
+                now = LocalDateTime.now(),
+                events = heard,
+                pending = pending,
+                newId = { UUID.randomUUID().toString() },
+                recording = recording,
+                onKind = { _kind.value = it },
+                onCard = { card ->
+                    edit(reply.id) { it.copy(cards = it.cards + card) }
+                    refreshNotes()
+                },
+                onText = { partial -> edit(reply.id, save = false) { it.copy(text = partial) } },
+            ).also {
+                _speed.value = "Decided in %.1f s, first output after %.1f s, finished in %.1f s"
+                    .format(gemma.decisionSeconds, gemma.firstOutputSeconds, gemma.turnSeconds)
+            }
+        } catch (e: CancellationException) {
+            gemma.reset()
+            "Stopped."
+        } catch (e: Exception) {
+            Log.e(TAG, "Reply failed", e)
+            gemma.reset()
+            "Something went wrong: ${e.message}"
+        }
+        edit(reply.id) { it.copy(text = final) }
+    }
+
+    /** Handles a plain typed "yes" or "no" to the changes under the latest reply, without the model. */
+    private fun answerConfirmation(text: String, earlier: List<ChatMessage>): Boolean {
+        val answer = Confirmation.parse(text) ?: return false
+        val last = earlier.lastOrNull()?.takeIf { !it.fromUser } ?: return false
+        val waiting = last.cards.filterIsInstance<Card.Proposal>().filter { it.status == ProposalStatus.PENDING }
+        if (waiting.isEmpty()) {
+            val asked = earlier.takeLast(3).any { m -> m.cards.any { it is Card.Recording && it.status == ProposalStatus.PENDING } }
+            if (asked) add(db.insertMessage(false, "Please use the buttons on the recording above, so that it is not deleted by mistake."))
+            return asked
+        }
+        if (answer == Confirmation.Answer.YES && waiting.size > 1) {
+            val ask = db.insertMessage(false, "")
+            add(ask)
+            // Moves the cards to the newest message, so that "yes to all" refers to them.
+            edit(last.id) { m -> m.copy(cards = m.cards.filter { it !in waiting }) }
+            edit(ask.id) { it.copy(text = "${waiting.size} changes are waiting. Say \"yes to all\", or answer each one.", cards = waiting) }
+            return true
+        }
+        val results = waiting.map { decide(last.id, it.id, confirmed = answer != Confirmation.Answer.NO) }
+        val outdated = results.count { it == ProposalStatus.OUTDATED }
+        val said = when {
+            answer == Confirmation.Answer.NO -> "Okay, nothing was changed."
+            outdated > 0 -> "The note has changed since then, so ${if (outdated == results.size) "nothing" else "not everything"} was applied."
+            else -> "Done."
+        } + if (_messages.value.any { m -> m.id == last.id && m.cards.any { it is Card.Proposal && it.status == ProposalStatus.PENDING } }) {
+            " One of your instructions uses the old title. See the card above."
+        } else if (_messages.value.any { m -> m.id == last.id && m.cards.any { it is Card.Recording && it.status == ProposalStatus.PENDING } }) {
+            " The recording is still here. Choose above whether to delete it."
+        } else {
+            ""
+        }
+        val reply = db.insertMessage(false, said)
+        add(reply)
+        return true
+    }
+
+    fun confirm(messageId: Long, cardId: String) {
+        scope.launch { decide(messageId, cardId, confirmed = true) }
+    }
+
+    fun decline(messageId: Long, cardId: String) {
+        scope.launch { decide(messageId, cardId, confirmed = false) }
+    }
+
+    /** The only path to an edit or deletion: it needs a pending card and the user's answer to it. */
+    private fun decide(messageId: Long, cardId: String, confirmed: Boolean): ProposalStatus? {
+        var outcome: ProposalStatus? = null
+        edit(messageId) { message ->
+            var followUps = emptyList<Card>()
+            val cards = message.cards.map { card ->
+                if (card !is Card.Proposal || card.id != cardId || card.status != ProposalStatus.PENDING) return@map card
+                val status = when {
+                    !confirmed -> ProposalStatus.DECLINED
+                    ChangeApplier(store).apply(card.change) -> ProposalStatus.APPLIED
+                    else -> ProposalStatus.OUTDATED
+                }
+                outcome = status
+                val result = when (status) {
+                    ProposalStatus.APPLIED -> "The user confirmed, and this is now done"
+                    ProposalStatus.DECLINED -> "The user cancelled this, so it was not done"
+                    else -> "This was not done because the note had changed"
+                }
+                synchronized(events) { events += "$result: ${card.change.describe()}" }
+                val change = card.change
+                if (status == ProposalStatus.APPLIED) followUps = followUps + askAboutRecordings(
+                    when (change) {
+                        is Change.ReplaceLine -> change.old.text
+                        is Change.DeleteLines -> change.lines.joinToString("\n") { it.text }
+                        is Change.DeleteNote -> change.body
+                        is Change.RenameNote, is Change.RewriteInstructions -> ""
+                    },
+                )
+                if (status == ProposalStatus.APPLIED && change is Change.RenameNote) {
+                    followUps = followUps + WithInstructions.afterRename(_instructions.value, change)
+                        .map { Card.Proposal(UUID.randomUUID().toString(), it) }
+                }
+                card.copy(status = status)
+            }
+            message.copy(cards = cards + followUps)
+        }
+        refreshNotes()
+        return outcome
+    }
+
+    fun undo(messageId: Long, cardId: String) {
+        scope.launch {
+            edit(messageId) { message ->
+                var questions = emptyList<Card>()
+                val cards = message.cards.map { card ->
+                    if (card is Card.Added && card.id == cardId && !card.undone && ChangeApplier(store).undo(card)) {
+                        synchronized(events) { events += "The user took back this addition to note ${card.noteId}: ${card.text.take(200)}" }
+                        questions = questions + askAboutRecordings(card.text)
+                        card.copy(undone = true)
+                    } else {
+                        card
+                    }
+                }
+                message.copy(cards = cards + questions)
+            }
+            refreshNotes()
+        }
+    }
+
+    /** Clears the conversation. The notes stay. */
+    fun clearChat() = startOver {}
+
+    /** Switches to the vault at [path], or back to the notes in this app. The chat refers to the old notes, so it is cleared. */
+    fun useVault(path: String?) = startOver {
+        settings.edit().putString(VAULT, path).commit()
+        db.forgetFiles()
+        _vault.value = path
+        store = openStore()
+        recordings = openRecordings()
+        refreshNotes()
+    }
+
+    suspend fun findVaults(): List<String> = withContext(Dispatchers.IO) {
+        VaultNotes.find(Environment.getExternalStorageDirectory()).map { it.path }
+    }
+
+    private fun openStore(): EditableNotes =
+        WithInstructions(_vault.value?.let { VaultNotes(File(it), db) } ?: db, instructionStore)
+
+    private fun openRecordings(): Recordings = _vault.value?.let(::File)
+        ?.let { Recordings(File(it, "Recordings"), vault = it, trash = File(it, ".trash")) }
+        ?: Recordings(File(context.filesDir, "recordings"))
+
+    /** Adds [rule] below the instructions, which stay as they are. Returns false if there is no room for it. */
+    fun addInstruction(rule: String): Boolean = synchronized(instructionStore) {
+        val new = WithInstructions.clean(rule)
+        val current = instructionStore.text
+        if (new.isEmpty() || !WithInstructions.fits(current, new)) return false
+        instructionStore.text = if (current.isEmpty()) new else "$current\n$new"
+        true
+    }
+
+    /** Saves what the user typed on the instructions screen. */
+    fun saveInstructions(text: String) {
+        synchronized(instructionStore) { instructionStore.text = WithInstructions.clean(text).take(WithInstructions.MAX_CHARS) }
+    }
+
+    private fun startOver(then: () -> Unit) {
+        if (!_busy.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                historyLoaded.join()
+                engineLock.withLock { engine?.reset() }
+                synchronized(events) { events.clear() }
+                // Unanswered questions about recordings go away with the chat, so those recordings are kept.
+                _messages.value.flatMap { it.cards }.filterIsInstance<Card.Recording>().forEach { settle(it, delete = false) }
+                synchronized(_messages) {
+                    db.clearMessages()
+                    _messages.value = emptyList()
+                }
+                then()
+                refreshNotes()
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun exportMarkdown(): String =
+        store.all().joinToString("\n\n") { "## ${it.title}\n\n${Recordings.describe(it.body)}" } + "\n"
+
+    private fun add(message: ChatMessage) {
+        synchronized(_messages) { _messages.value += message }
+    }
+
+    private fun edit(id: Long, save: Boolean = true, change: (ChatMessage) -> ChatMessage) {
+        synchronized(_messages) {
+            _messages.value = _messages.value.map { old ->
+                if (old.id != id) old else change(old).also { if (save && it != old) db.updateMessage(it) }
+            }
+        }
+    }
+
+    private fun refreshNotes() {
+        _notes.value = try {
+            store.all()
+        } catch (e: IOException) {
+            Log.w(TAG, "Notes could not be read", e)
+            emptyList()
+        }
+    }
+
+    private companion object {
+        const val TAG = "ChatController"
+        const val VAULT = "vault"
+        const val INSTRUCTIONS = "text"
+        const val KEEP = "keep_recording"
+        const val VOICE_NOTES = "Voice notes"
+    }
+}

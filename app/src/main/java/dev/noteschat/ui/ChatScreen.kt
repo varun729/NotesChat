@@ -1,0 +1,442 @@
+package dev.noteschat.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import dev.noteschat.ChatController
+import dev.noteschat.ModelState
+import dev.noteschat.R
+import dev.noteschat.core.Card
+import dev.noteschat.core.Change
+import dev.noteschat.core.NoteSearch
+import dev.noteschat.core.ProposalStatus
+import dev.noteschat.core.Recordings
+import dev.noteschat.core.WithInstructions
+import dev.noteschat.data.ChatMessage
+import dev.noteschat.llm.ModelFile
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(
+    controller: ChatController,
+    noteCount: Int,
+    onNotes: () -> Unit,
+    onInstructions: () -> Unit,
+    onOpenNote: (Long) -> Unit,
+) {
+    val model by controller.model.collectAsState()
+    val messages by controller.messages.collectAsState()
+    val busy by controller.busy.collectAsState()
+    val speed by controller.speed.collectAsState()
+    var menu by remember { mutableStateOf(false) }
+    var askClear by remember { mutableStateOf(false) }
+    var showVault by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Notes Chat") },
+                actions = {
+                    TextButton(onClick = onNotes) { Text(if (noteCount == 1) "1 note" else "$noteCount notes") }
+                    IconButton(onClick = { menu = true }) {
+                        Icon(painterResource(R.drawable.ic_more), contentDescription = "More")
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        speed?.let {
+                            DropdownMenuItem(text = { Text(it) }, onClick = { menu = false }, enabled = false)
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Instructions") },
+                            onClick = {
+                                menu = false
+                                onInstructions()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Obsidian vault") },
+                            enabled = !busy,
+                            onClick = {
+                                menu = false
+                                showVault = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Clear chat") },
+                            enabled = messages.isNotEmpty() && !busy,
+                            onClick = {
+                                menu = false
+                                askClear = true
+                            },
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+            when (val state = model) {
+                is ModelState.Missing, is ModelState.Downloading ->
+                    Setup(state, controller, Modifier.weight(1f).fillMaxWidth())
+                else -> {
+                    Messages(messages, busy, controller, onOpenNote, Modifier.weight(1f).fillMaxWidth())
+                    ModelLine(state, onRetry = controller::onForeground)
+                    Composer(state is ModelState.Ready, busy, controller)
+                }
+            }
+        }
+    }
+
+    if (showVault) VaultDialog(controller, onClose = { showVault = false })
+    if (askClear) {
+        AlertDialog(
+            onDismissRequest = { askClear = false },
+            title = { Text("Clear chat?") },
+            text = { Text("This deletes the conversation, including any changes still waiting for an answer. Your notes stay.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    askClear = false
+                    controller.clearChat()
+                }) { Text("Clear chat") }
+            },
+            dismissButton = { TextButton(onClick = { askClear = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun Setup(state: ModelState, controller: ChatController, modifier: Modifier) {
+    var mobileData by rememberSaveable { mutableStateOf(false) }
+    Column(
+        modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Your notes stay on this phone", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "Gemma 4 E4B reads and files your notes here, with no server involved. " +
+                "It is a one-time 3.7 GB download. After that the app works offline.",
+        )
+        if (controller.hasLowMemory) {
+            Text(
+                "This phone has less than 12 GB of memory, which Google recommends for this model. " +
+                    "It may load slowly, or Android may close the app.",
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        if (state is ModelState.Downloading) {
+            val done = state.bytes.toFloat() / ModelFile.SIZE_BYTES
+            LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth())
+            Text(state.note ?: "%.2f of %.2f GB".format(state.bytes / 1e9, ModelFile.SIZE_BYTES / 1e9))
+            Text("You can leave the app while this runs.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(onClick = controller::cancelDownload) { Text("Cancel download") }
+        } else {
+            (state as? ModelState.Missing)?.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Allow mobile data", Modifier.weight(1f))
+                Switch(checked = mobileData, onCheckedChange = { mobileData = it })
+            }
+            Button(onClick = { controller.download(mobileData) }) { Text("Download model") }
+        }
+    }
+}
+
+@Composable
+private fun ModelLine(state: ModelState, onRetry: () -> Unit) {
+    when (state) {
+        ModelState.Loading, ModelState.Checking -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(
+                "Loading the model. The first time takes longest.",
+                Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        is ModelState.Failed -> Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "The model did not load: ${state.error}",
+                Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 4,
+            )
+            TextButton(onClick = onRetry) { Text("Try again") }
+        }
+        else -> Unit
+    }
+}
+
+@Composable
+internal fun Messages(
+    messages: List<ChatMessage>,
+    busy: Boolean,
+    controller: ChatController,
+    onOpenNote: (Long) -> Unit,
+    modifier: Modifier,
+) {
+    if (messages.isEmpty()) {
+        Column(modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
+            Text("Write anything you want to keep", style = MaterialTheme.typography.titleLarge)
+            Text("\"Plumber is coming Tuesday at 10\"")
+            Text("\"When is the plumber coming?\"")
+            Text("\"He moved it to 11\"")
+            Text(
+                "New text is saved right away. Changes and deletions wait for your confirmation. " +
+                    "To set a lasting rule, start with \"from now on\".",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    val kind by controller.kind.collectAsState()
+    val list = rememberLazyListState()
+    val last = messages.last()
+    // The list is reversed, so index 0 is the newest message and stays in view as it grows.
+    LaunchedEffect(last.id) { list.animateScrollToItem(0) }
+    LazyColumn(
+        modifier = modifier,
+        state = list,
+        reverseLayout = true,
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(messages.asReversed(), key = { it.id }) { message ->
+            if (message.fromUser) UserMessage(message.text)
+            else Reply(message, waiting = if (busy && message.id == last.id) kind?.status ?: "Thinking…" else null, controller, onOpenNote)
+        }
+    }
+}
+
+@Composable
+private fun UserMessage(text: String) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Surface(
+            modifier = Modifier.widthIn(max = 320.dp),
+            shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+        ) {
+            SelectionContainer { Text(text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun Reply(message: ChatMessage, waiting: String?, controller: ChatController, onOpenNote: (Long) -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (message.text.isNotEmpty()) SelectionContainer { Text(message.text) }
+        else if (waiting != null) Text(waiting, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        message.cards.forEach { card ->
+            when (card) {
+                is Card.Added -> AddedCard(
+                    card,
+                    onOpen = { onOpenNote(card.noteId) },
+                    onUndo = { controller.undo(message.id, card.id) },
+                )
+                is Card.Recording -> RecordingCard(
+                    card,
+                    onDelete = { controller.answerRecording(message.id, card.id, delete = true) },
+                    onKeep = { controller.answerRecording(message.id, card.id, delete = false) },
+                )
+                is Card.Proposal -> ProposalCard(
+                    card,
+                    onConfirm = { controller.confirm(message.id, card.id) },
+                    onCancel = { controller.decline(message.id, card.id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardFrame(accent: Color, title: String, onOpen: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                title,
+                if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier,
+                color = accent,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge,
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun AddedCard(card: Card.Added, onOpen: () -> Unit, onUndo: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val instruction = card.noteId == WithInstructions.ID
+    if (card.undone) {
+        CardFrame(colors.onSurfaceVariant, if (instruction) "Instruction taken back" else "Taken back from ${card.noteTitle}") { Clip(card.text, struck = true) }
+        return
+    }
+    val title = when {
+        instruction -> "New instruction, from the next message"
+        card.createdNote -> "New note: ${card.noteTitle}"
+        else -> "Added to ${card.noteTitle}"
+    }
+    CardFrame(colors.tertiary, title, onOpen) {
+        Clip(card.text)
+        TextButton(onClick = onUndo, contentPadding = PaddingValues(0.dp)) { Text("Undo") }
+    }
+}
+
+@Composable
+private fun ProposalCard(card: Card.Proposal, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val change = card.change
+    val deletes = change is Change.DeleteLines || change is Change.DeleteNote
+    val instruction = change.noteId == WithInstructions.ID
+    val title = when (change) {
+        is Change.ReplaceLine -> if (instruction) "Change an instruction" else "Change a line in ${change.noteTitle}"
+        is Change.DeleteLines -> if (instruction) "Delete instructions" else "Delete ${if (change.lines.size == 1) "a line" else "${change.lines.size} lines"} from ${change.noteTitle}"
+        is Change.RenameNote -> "Rename note"
+        is Change.RewriteInstructions -> "Reorganise the instructions"
+        is Change.DeleteNote -> "Delete the note ${change.noteTitle}"
+    }
+    CardFrame(if (deletes) colors.error else colors.primary, title) {
+        when (change) {
+            is Change.ReplaceLine -> {
+                Clip(change.old.text.ifEmpty { "(empty line)" }, colors.error, struck = true, all = true)
+                Clip(change.new, colors.tertiary, all = true)
+            }
+            is Change.DeleteLines -> change.lines.forEach {
+                Clip(it.text.ifEmpty { "(empty line)" }, colors.error, struck = true, all = true)
+            }
+            is Change.RenameNote -> {
+                Clip(change.noteTitle, colors.error, struck = true)
+                Clip(change.newTitle, colors.tertiary)
+            }
+            is Change.DeleteNote -> Clip(change.body, colors.error)
+            is Change.RewriteInstructions -> {
+                Clip(change.old, colors.error, struck = true, all = true)
+                Clip(change.new, colors.tertiary, all = true)
+                val lost = remember(change) { NoteSearch.maybeLost(change.old, change.new) }
+                if (lost.isNotEmpty() && card.status == ProposalStatus.PENDING) {
+                    Text("Check before you change it. This may be missing from the new text:", fontWeight = FontWeight.SemiBold)
+                    lost.forEach { Text(it) }
+                }
+            }
+        }
+        when (card.status) {
+            ProposalStatus.PENDING -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onConfirm,
+                    colors = if (deletes) ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError)
+                    else ButtonDefaults.buttonColors(),
+                ) { Text(if (deletes) "Delete" else "Change") }
+                OutlinedButton(onClick = onCancel) { Text("Cancel") }
+            }
+            ProposalStatus.APPLIED -> Outcome(if (deletes) "Deleted" else "Changed")
+            ProposalStatus.DECLINED -> Outcome("Cancelled. Nothing was changed.")
+            ProposalStatus.OUTDATED -> Outcome("Not done, because the note changed after this was suggested. Ask again.")
+        }
+    }
+}
+
+@Composable
+private fun RecordingCard(card: Card.Recording, onDelete: () -> Unit, onKeep: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val one = card.names.size == 1
+    CardFrame(colors.error, if (one) "Delete the recording too?" else "Delete the ${card.names.size} recordings too?") {
+        if (card.status == ProposalStatus.PENDING) {
+            Text(if (one) "No note uses it any more. It stays until you choose." else "No note uses them any more. They stay until you choose.")
+            card.names.forEach { LinkedRecording(it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
+                ) { Text(if (one) "Delete recording" else "Delete recordings") }
+                OutlinedButton(onClick = onKeep) { Text("Keep") }
+            }
+        } else {
+            Outcome(
+                when (card.status) {
+                    ProposalStatus.APPLIED -> "Deleted"
+                    ProposalStatus.DECLINED -> "Kept in the note \"Voice notes\""
+                    else -> "Nothing was deleted. A note uses it again, or the file has been moved."
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun Outcome(text: String) {
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+}
+
+/** Note text, shortened until tapped, with its recordings. Text about to change is shown in full with [all]. */
+@Composable
+private fun Clip(text: String, color: Color = Color.Unspecified, struck: Boolean = false, all: Boolean = false) {
+    var open by remember(text) { mutableStateOf(all) }
+    val recordings = Recordings.names(text)
+    val words = if (recordings.isEmpty()) text else Recordings.describe(text, "").trim('\n')
+    val long = !all && (words.length > 400 || words.count { it == '\n' } > 7)
+    if (words.isNotEmpty() || recordings.isEmpty()) {
+        Text(
+            words,
+            color = color,
+            textDecoration = if (struck) TextDecoration.LineThrough else null,
+            maxLines = if (open || !long) Int.MAX_VALUE else 8,
+        )
+    }
+    if (long) TextButton(onClick = { open = !open }, contentPadding = PaddingValues(0.dp)) {
+        Text(if (open) "Show less" else "Show all")
+    }
+    recordings.forEach { LinkedRecording(it, color) }
+}

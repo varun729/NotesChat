@@ -1,0 +1,79 @@
+package dev.noteschat.core
+
+import java.time.LocalDateTime
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DecisionTest {
+    private val saved = object : InstructionStore { override var text = "" }
+    private val plain = FakeNotes()
+    private val notes = WithInstructions(plain, saved)
+    private val cards = mutableListOf<Card>()
+    private val requests = mutableListOf<String>()
+    private val create = call("create_note", "title" to "Dentist", "text" to "Friday at 5")
+
+    private fun call(name: String, vararg args: Pair<String, Any?>) = ModelReply("", listOf(ToolRequest(name, mapOf(*args))))
+
+    private fun turn(decision: String, vararg calls: ModelReply, seen: MutableList<Kind> = mutableListOf()) = runBlocking {
+        val model = ScriptedModel(*calls, ModelReply("Okay.", emptyList()))
+        val answer = Agent(model, notes) { requests += it; decision }.run(
+            "the message", LocalDateTime.of(2026, 12, 25, 13, 0), emptyList(), emptyList(), { "c" },
+            onKind = { seen += it; assertTrue(model.prompts.isEmpty()) }, onCard = { cards += it }, onText = {},
+        )
+        model to answer
+    }
+
+    @Test fun `the kind is decided before the message is answered`() {
+        val seen = mutableListOf<Kind>()
+        val (model, _) = turn("question", seen = seen)
+        assertEquals(listOf(Kind.QUESTION), seen)
+        assertTrue(requests.single().endsWith("the message"))
+        assertTrue(Kind.QUESTION.guidance in model.prompts.single())
+    }
+
+    @Test fun `a question saves nothing`() {
+        val (_, answer) = turn("question", create, call("add_instruction", "rule" to "x"))
+        assertTrue(plain.all().isEmpty() && cards.isEmpty() && saved.text.isEmpty())
+        assertTrue(Agent.NOTHING_DONE in answer)
+    }
+
+    @Test fun `a request to delete waits for the user, and anything new in the message is still saved`() {
+        plain.seed("Gym", "Monday")
+        turn("delete", create, call("delete_note", "note_id" to 1))
+        assertEquals("Monday", plain.get(1)!!.body)
+        assertEquals("Dentist", plain.get(2)!!.title)
+        assertEquals(ProposalStatus.PENDING, cards.filterIsInstance<Card.Proposal>().single().status)
+    }
+
+    @Test fun `new information saves at once but can't suggest a deletion`() {
+        plain.seed("Gym", "Monday")
+        turn("save", create, call("delete_note", "note_id" to 1))
+        assertTrue(cards.single() is Card.Added)
+        assertEquals(2, plain.all().size)
+    }
+
+    @Test fun `a rule goes to the instructions only`() {
+        plain.seed("Gym", "Monday")
+        turn("rule", create, call("append_to_note", "note_id" to 1, "text" to "x"), call("append_to_note", "note_id" to 0, "text" to "Answer briefly"))
+        assertEquals("Answer briefly", saved.text)
+        assertEquals("Monday", plain.all().single().body)
+    }
+
+    @Test fun `a question with something to save is not blocked`() {
+        assertEquals(Kind.SEVERAL, Decision.kind("question", "when is the plumber coming? aur tamatar likh do"))
+        assertEquals(Kind.QUESTION, Decision.kind("question", "when is the plumber coming?"))
+        assertEquals(Kind.SAVE, Decision.kind("save", "milk and eggs"))
+    }
+
+    @Test fun `an unclear decision blocks nothing`() {
+        assertEquals(Kind.DELETE, Kind.parse(" **Delete**.\n"))
+        assertEquals(Kind.SEVERAL, Kind.parse(""))
+        assertEquals(Kind.SEVERAL, Kind.parse("no idea"))
+        assertTrue(Kind.SEVERAL.blocked.isEmpty())
+        turn("???", create)
+        assertFalse(plain.all().isEmpty())
+    }
+}

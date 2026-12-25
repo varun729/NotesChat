@@ -1,0 +1,269 @@
+package dev.noteschat.llm
+
+import android.os.SystemClock
+import android.util.Log
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.LiteRtLmJniException
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.OpenApiTool
+import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode
+import com.google.ai.edge.litertlm.ThinkingConfig
+import com.google.ai.edge.litertlm.tool
+import dev.noteschat.core.ChatModel
+import dev.noteschat.core.Decider
+import dev.noteschat.core.Decision
+import dev.noteschat.core.ModelReply
+import dev.noteschat.core.Prompt
+import dev.noteschat.core.Speech
+import dev.noteschat.core.ToolRequest
+import dev.noteschat.core.ToolResult
+import dev.noteschat.core.ToolSpecs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.buffer
+
+/**
+ * Gemma 4 E4B on the Galaxy S23 Ultra's Adreno 740 GPU.
+ *
+ * What makes it fast:
+ * - GPU backend. No NPU build of this model is published for the Snapdragon 8 Gen 2 (SM8550).
+ * - Speculative decoding with the model's built-in drafter. With the default lenience of 0 it does
+ *   not change what the model would say.
+ * - The system prompt and tool definitions are processed once, in [base], and again only when the user
+ *   changes their instructions. Every fresh
+ *   conversation is a clone of it.
+ * - Each message first gets a one-word decision about its kind. That happens in the same conversation,
+ *   so the message is processed once. A second conversation for it would cost more: the runtime (0.21.0)
+ *   does not give back about 45 MB of each one, measured on a CPU.
+ * - A 4096-token context, enough for a turn, keeps the key-value cache small.
+ * - Speech goes to the same model, so there is no second one to download or keep in memory. The
+ *   runtime loads the audio encoder, which runs on the CPU, when it is first needed.
+ * - Thinking is off, and constrained decoding keeps tool calls well formed, so none are retried.
+ *
+ * Not thread safe, except [stop].
+ */
+@OptIn(ExperimentalApi::class)
+class GemmaEngine private constructor(
+    private val engine: Engine,
+    private var base: Conversation?,
+    private var instructions: String,
+) : ChatModel, Decider {
+
+    private var conversation: Conversation? = null
+    private var recap: List<String> = emptyList()
+    private var recentChat: List<String> = emptyList()
+
+    /** The message being answered, with its context. */
+    private var shown = ""
+    @Volatile private var stopped = false
+
+    /** Seconds from sending until the first output, and for the whole turn. */
+    var firstOutputSeconds = 0.0
+        private set
+    var turnSeconds = 0.0
+        private set
+    var decisionSeconds = 0.0
+        private set
+    private var startedAt = 0L
+    private var sawOutput = false
+
+    /** Processes the system prompt again if the user's instructions have changed. Ends the running conversation. */
+    fun prepare(currentInstructions: String) {
+        if (base != null && currentInstructions == instructions) return
+        // The old conversations are closed first, so that two sets of caches never exist at once.
+        reset()
+        base?.let { runCatching { it.close() } }
+        base = null
+        instructions = currentInstructions
+        base = engine.createConversation(conversationConfig(currentInstructions))
+    }
+
+    /** Call before each user message. [recentChat] is used only if a fresh conversation is needed. */
+    fun beginTurn(recentChat: List<String>, currentInstructions: String) {
+        stopped = false
+        startedAt = SystemClock.elapsedRealtime()
+        sawOutput = false
+        this.recentChat = recentChat
+        prepare(currentInstructions)
+        val start = checkNotNull(base)
+        val current = conversation
+        if (current != null && current.getTokenCount() > start.getTokenCount() + ROLLOVER_TOKENS) reset()
+        if (conversation == null) {
+            recap = recentChat
+            conversation = try {
+                start.clone()
+            } catch (e: LiteRtLmJniException) {
+                Log.w(TAG, "Could not clone, so the system prompt is processed again", e)
+                engine.createConversation(conversationConfig(instructions))
+            }
+        }
+    }
+
+    override suspend fun decide(message: String): String {
+        val earlier = recap
+        recap = emptyList()
+        shown = message
+        val word = startingOverOnce({ userMessage("$message\n\n${Decision.ASK}", earlier) }, { userMessage("$message\n\n${Decision.ASK}", recentChat) }) { send(it, {}, DECISION_TOKENS).text }
+        decisionSeconds = secondsSinceStart()
+        sawOutput = false
+        Log.d(TAG, "decision=$word after $decisionSeconds s")
+        return word
+    }
+
+    /** Answers the message given to [decide]. */
+    override suspend fun sendUser(text: String, onText: (String) -> Unit): ModelReply =
+        startingOverOnce({ Message.user(text) }, afterReset = { userMessage("$shown\n\n$text", recentChat) }) { send(it, onText) }
+
+    /** No tool has run yet at either step, so if the runtime fails it is safe to try again with everything fresh. */
+    private suspend fun <T> startingOverOnce(
+        message: () -> Message, afterReset: () -> Message = message, run: suspend (Message) -> T,
+    ): T = try {
+        run(message())
+    } catch (e: LiteRtLmJniException) {
+        Log.w(TAG, "The model failed, so the conversation is rebuilt", e)
+        base?.let { runCatching { it.close() } }
+        base = null
+        prepare(instructions)
+        conversation = checkNotNull(base).clone()
+        run(afterReset())
+    }
+
+    private fun userMessage(text: String, earlier: List<String>): Message = Message.user(
+        if (earlier.isEmpty()) text
+        else "Earlier in this chat, for context:\n${earlier.joinToString("\n")}\n\n$text",
+    )
+
+    override suspend fun sendToolResults(results: List<ToolResult>, onText: (String) -> Unit): ModelReply =
+        send(Message.tool(Contents.of(results.map { Content.ToolResponse(it.name, it.result) })), onText)
+
+    /**
+     * A decision is only cut off by [limit]. The runtime's own responseFormat could restrict it to the
+     * allowed words, but in 0.21.0 that restriction then stays on for the answer as well.
+     */
+    private suspend fun send(message: Message, onText: (String) -> Unit, limit: Int = MAX_OUTPUT_TOKENS): ModelReply {
+        if (stopped) throw CancellationException("Stopped")
+        val current = checkNotNull(conversation) { "beginTurn was not called" }
+        val text = StringBuilder()
+        val calls = mutableListOf<ToolRequest>()
+        var finish: String? = null
+        // The runtime drops chunks when the flow's buffer is full, so the buffer must be unlimited.
+        current.sendMessageStream(message, maxOutputToken = limit)
+            .buffer(Channel.UNLIMITED)
+            .collect { chunk ->
+                if (!sawOutput) {
+                    sawOutput = true
+                    firstOutputSeconds = secondsSinceStart()
+                }
+                chunk.toolCalls.forEach { calls += ToolRequest(it.name, it.arguments) }
+                val piece = chunk.toString()
+                if (piece.isNotEmpty()) {
+                    text.append(piece)
+                    onText(text.toString())
+                }
+                if (chunk.finishReason != null) {
+                    finish = chunk.finishReason
+                    Log.d(TAG, "finish=$finish tokens=${current.getTokenCount()} stats=${chunk.executorStats}")
+                }
+            }
+        turnSeconds = secondsSinceStart()
+        if (finish == "max_tokens" && limit == MAX_OUTPUT_TOKENS) throw IllegalStateException("That was too much for one message. Try a smaller step.")
+        return ModelReply(text.toString(), calls)
+    }
+
+    /** Writes down recorded speech. It uses a conversation of its own, so it can't start any tool. */
+    suspend fun transcribe(sound: ShortArray): String {
+        stopped = false
+        return Speech.parts(sound).map { part ->
+            if (stopped) throw CancellationException("Stopped")
+            val text = StringBuilder()
+            engine.createConversation(
+                ConversationConfig(
+                    samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
+                    thinkingConfig = ThinkingConfig(enableThinking = false),
+                ),
+            ).use { listener ->
+                val message = Message.user(
+                    Contents.of(listOf(Content.Text(Prompt.TRANSCRIBE), Content.AudioBytes(Speech.wav(sound, part)))),
+                )
+                listener.sendMessageStream(message, maxOutputToken = MAX_SPEECH_TOKENS)
+                    .buffer(Channel.UNLIMITED)
+                    .collect { text.append(it.toString()) }
+            }
+            Speech.words(text.toString())
+        }.filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    /** Interrupts the running reply. The conversation must be [reset] afterwards. */
+    fun stop() {
+        stopped = true
+        runCatching { conversation?.cancelProcess() }
+    }
+
+    fun reset() {
+        conversation?.let { runCatching { it.close() } }
+        conversation = null
+    }
+
+    fun close() {
+        reset()
+        base?.let { runCatching { it.close() } }
+        runCatching { engine.close() }
+    }
+
+    private fun secondsSinceStart() = (SystemClock.elapsedRealtime() - startedAt) / 1000.0
+
+    private class Declared(private val json: String) : OpenApiTool {
+        override fun getToolDescriptionJsonString() = json
+        override fun execute(paramsJsonString: String): String = error("Tools are run by Agent, not by the runtime")
+    }
+
+    companion object {
+        private const val TAG = "GemmaEngine"
+        private const val CONTEXT_TOKENS = 4096
+        private const val ROLLOVER_TOKENS = 1000
+        private const val MAX_OUTPUT_TOKENS = 768
+        private const val MAX_SPEECH_TOKENS = 500
+        private const val DECISION_TOKENS = 12
+
+        private fun conversationConfig(instructions: String) = ConversationConfig(
+            systemInstruction = Contents.of(Prompt.system(instructions)),
+            tools = ToolSpecs.all.map { tool(Declared(it)) },
+            automaticToolCalling = false,
+            samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.2),
+            thinkingConfig = ThinkingConfig(enableThinking = false),
+            prefillPrefaceOnInit = true,
+        )
+
+        /** Takes several seconds, and longer the first time, when the GPU programs are compiled. */
+        fun load(modelPath: String, instructions: String): GemmaEngine {
+            val engine = Engine(
+                EngineConfig(
+                    modelPath = modelPath,
+                    backend = Backend.GPU(),
+                    audioBackend = Backend.CPU(),
+                    maxNumTokens = CONTEXT_TOKENS,
+                    speculativeDecodingConfig = SpeculativeDecodingConfig(SpeculativeDecodingMode.ADAPTIVE),
+                ),
+            )
+            try {
+                engine.initialize()
+                ExperimentalFlags.enableConversationConstrainedDecoding = true
+                val base = engine.createConversation(conversationConfig(instructions))
+                return GemmaEngine(engine, base, instructions)
+            } catch (e: Throwable) {
+                if (engine.isInitialized()) runCatching { engine.close() }
+                throw e
+            }
+        }
+    }
+}

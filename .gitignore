@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+out/
+.kotlin/
+# The signing key. Never publish it.
+*.keystore
+keystore.properties

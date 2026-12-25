@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Notes Chat</string>
+    <color name="launcher_background">#1D4B5C</color>
+    <style name="Theme.NotesChat" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+    <color name="window">#F5F7F6</color>
+</resources>

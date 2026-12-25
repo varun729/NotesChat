@@ -1,0 +1,113 @@
+# Notes Chat
+
+A chat interface to your notes, with Gemma 4 E4B running on the phone. Built for the Galaxy S23 Ultra.
+
+- **New text** is saved immediately, to a matching note or a new one. Each addition has an Undo button.
+- **Edits, renames and deletions** appear as a card showing the exact text affected. Nothing happens until you tap the button or type "yes".
+- **Questions** are answered from your notes.
+- **Dates:** "tomorrow" is saved with its date. Lines with a weekday get the day they were noted.
+- **Speech:** tap the microphone and talk in Hindi, English or a mix, for up to three minutes. The words appear in the input box in Roman letters. Nothing is used until you have checked them and tapped Send.
+- **Voice recordings:** while listening, turn on *Keep the recording, up to 30 seconds*. The sound is stored with the note you send and can be played from it.
+- **Instructions:** say something like "from now on, all my todo tasks should go in one note", or open *Instructions* in the menu. They apply to every later message. "Add a rule: ..." only ever adds below the others. "Reorganise my rules into one paragraph" suggests a new wording, which replaces the old one once you confirm it.
+- **Obsidian:** optionally, the notes are the Markdown files of a vault on the phone. Use the menu, then *Obsidian vault*.
+
+## Build
+
+**GitHub:** the "Build APK" action runs the tests and builds the app on every push. Download `NotesChat` from the run's artifacts, unzip it and install the APK inside, which has the version in its name. It is signed with a new debug key each time, so it does not install over another build.
+
+**Linux VM (exe.dev):** run `scripts/vm-build.sh`. It installs the build tools, runs the tests and puts the APK in `out/`. Add `--ui` to also start the app in an emulator, if the VM has `/dev/kvm`.
+
+**Computer:** open the folder in a current Android Studio, or run `./gradlew installRelease` with the phone connected (JDK 21, Android SDK).
+
+On first launch, tap **Download model** (3.7 GB, once). The first load compiles GPU programs and takes longest.
+
+### Signing
+
+Android installs an update over the old version, and keeps the notes, only if both are signed with the same key. To use a key of your own, put `keystore.properties` in this folder:
+
+```
+file=personal.keystore
+alias=noteschat
+password=...
+```
+
+Keep that file and the keystore out of the repository; `.gitignore` already excludes both. Without them, the debug key of the computer is used. Never publish the key: anyone who has it can make an "update" that installs over your app.
+
+## How changes are kept safe
+
+The model has no way to edit or delete. `Agent` and `NoteTools` receive `AppendOnlyNotes`, an interface with only read, create and append. The model's change tools create a pending `Card.Proposal`. Only `ChangeApplier`, called from `ChatController.decide` after your answer, holds `EditableNotes`. It applies a change only if the note still contains the text you were shown.
+
+## The decision step
+
+Every message is handled in two steps (`core/Decision.kt`). First the model only names the kind of request: save, question, change, delete, rule, chat or several. Then it handles the message, and `NoteTools` refuses the tools that do not fit that kind. A question can't save or change anything, for example. An unclear decision blocks nothing.
+
+Both steps run in one conversation with Gemma 4 E4B, so the message is processed once. Other models tried on 76 test messages in English, Hindi and Hinglish:
+
+| Model | Right | Size |
+|---|---|---|
+| Gemma 4 E4B, already in the app | 71 of 76 | no extra download |
+| EmbeddingGemma 2 270M, fitted on 245 example messages | 59 of 76 | 165 MB |
+| Laya multilingual, not trained for this | 34 of 76 at best | 678 MB |
+
+The prompt was adjusted after a first run on the same messages, so expect somewhat lower accuracy on new ones. Do not use the runtime's `responseFormat` to restrict the decision: in LiteRT-LM 0.21.0 the restriction stays on for the answer.
+
+## Instructions
+
+The user's instructions are part of the model's system prompt, up to 1,200 characters. To the model they are note 0 (`core/Instructions.kt`), so changing or removing one goes through the same confirmation as any edit. They are kept in the app's own storage (`instructions.xml`, key `text`), never in an Obsidian vault. They stay when the app is updated, the chat is cleared or the vault is changed. Do not rename that file or key, or an update would lose them.
+
+Adding never touches the rules that are there. If a message asks to add a rule, `NoteTools` refuses every tool that would alter the others, and drops any existing rules the model repeats. Reorganising (`rewrite_instructions`) shows the old and new text for confirmation. If a rule seems to be missing, the model is asked once to put it back, and after that the card lists it. "Stop doing that" removes only the sentence concerned, also from a paragraph, after confirmation.
+
+A changed instruction means processing the system prompt again. `ChatController` does that in the background as soon as the reply is finished.
+
+Notes named in an instruction are always listed for the model. After a note is renamed, the app offers to update the instructions that name it. Creating a note with an existing title adds to that note.
+
+## Speech
+
+Gemma 4 E4B also does the speech recognition, so there is no second model. `core/Speech.kt` cuts long speech at pauses, because the model hears at most 30 seconds at once. Transcription uses a separate conversation without tools, and `ui/Composer.kt` only fills the input box.
+
+Measured on 12 clips of the CoSHE-500 Hinglish set (4.6 minutes), on two CPU cores, comparing by sound so that Devanagari and Roman spellings count as equal:
+
+| Model | Sound error | English words found | Time per second of audio |
+|---|---|---|---|
+| Gemma 4 E4B, the prompt used here | 7.8% | 95.7% | 0.58 s |
+| Whisper-Hindi2Hinglish-Apex, 8-bit | 6.4% | 96.2% | 1.48 s |
+
+Do not put an example sentence in the transcription prompt. With one, the model returned that sentence for plain noise.
+
+## Voice recordings
+
+`core/Recordings.kt` stores a kept recording as a WAV file (16 kHz mono, about 1 MB for 30 seconds) and adds a line such as `![[Voice 2026-12-25 143000.wav]]` under the text in the note. In a vault, the files go in its `Recordings` folder and Obsidian plays them from that line.
+
+- Recording stops by itself at 30 seconds. The switch is off at first, and the app remembers it.
+- You check the words before sending, as with any speech. A recording can also be sent without words.
+- If the model does not put the message in a note, the app adds it to a note called "Voice notes", so the recording is not lost.
+- The model sees only "(voice recording)" in place of the file name.
+- A recording file is deleted only after you confirm that deletion itself. When the last text that uses it is deleted or undone, a card asks "Delete the recording too?", and the file stays until you answer. *Keep* puts it in "Voice notes", and so does clearing the chat without answering. In a vault, a deleted recording moves to `.trash`.
+- Removing a recording that is not sent yet, or cancelling while one is being kept, also asks first.
+
+## Obsidian vaults
+
+`core/VaultNotes.kt` works on the vault's `.md` files. File names are titles, new notes go in the vault's top folder, and deleted notes move to its `.trash` folder. Front matter, line endings and the final newline are kept. A file that changed in Obsidian after a change was suggested is left alone.
+
+- The vault must be in device storage. Obsidian's own app storage can't be reached by other apps.
+- The app needs Android's "All files access" to reach the vault. It reads only the vault you choose.
+- Renaming a note here does not update links to it in other notes. Rename in Obsidian when that matters.
+
+## How the model is run
+
+See `llm/GemmaEngine.kt`.
+
+| Choice | Reason |
+|---|---|
+| GPU (Adreno 740, OpenCL) | No NPU build of this model is published for the Snapdragon 8 Gen 2 |
+| Speculative decoding, adaptive, lenience 0 | Faster output from the model's built-in drafter, without changing the output distribution |
+| System prompt processed once, then cloned | A fresh conversation does not process the prompt, tools and instructions again |
+| 4096-token context, restarted after about 1000 tokens of chat | Small key-value cache; recent messages are carried over |
+| Relevant notes placed in the prompt | Most questions need no search round trip |
+| Constrained decoding, thinking off | Valid tool calls and short replies |
+
+The model is unloaded after five minutes in the background. The time taken by the last reply is in the chat screen's menu, and runtime statistics are in logcat under `GemmaEngine`.
+
+## Privacy
+
+Internet access is used only for the model download. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off, so use **Export** in the notes list to keep a copy. The export has the text only, not the recordings. Uninstalling the app deletes those notes, their recordings, the instructions and the model, but not a vault.

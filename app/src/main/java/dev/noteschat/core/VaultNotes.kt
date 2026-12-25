@@ -1,0 +1,135 @@
+package dev.noteschat.core
+
+import java.io.File
+import java.io.IOException
+
+/** Remembers a small, stable number for each file, for the model and for saved confirmations. */
+interface PathIds {
+    fun idOf(path: String): Long
+    fun pathOf(id: Long): String?
+    fun moved(from: String, to: String)
+}
+
+/**
+ * The Markdown files of an Obsidian vault as notes. The file name is the title. Files are read again
+ * whenever they change, so edits made in Obsidian are seen, and each write replaces a file in one step.
+ */
+class VaultNotes(private val root: File, private val ids: PathIds) : EditableNotes {
+
+    /** A file as text, with the details that a write must put back. */
+    private class Read(val note: Note, val size: Long, val crlf: Boolean, val endsWithNewline: Boolean)
+
+    private val cache = HashMap<String, Read>()
+
+    @Synchronized
+    override fun all(): List<Note> {
+        if (!root.isDirectory || root.list() == null) throw IOException("The Obsidian vault can't be opened")
+        val seen = root.walkTopDown()
+            .onEnter { it == root || !it.name.startsWith(".") }
+            .filter { it.isFile && it.extension.equals("md", ignoreCase = true) && !it.name.startsWith(".") && it.length() <= MAX_BYTES }
+            .mapNotNull { file -> path(file).let { p -> load(p)?.let { p to it.note } } }
+            .toMap()
+        cache.keys.retainAll(seen.keys)
+        return seen.values.sortedByDescending { it.updatedAt }
+    }
+
+    @Synchronized
+    override fun get(id: Long): Note? = ids.pathOf(id)?.let(::load)?.note
+
+    @Synchronized
+    override fun create(title: String, body: String): Note {
+        val file = free(root, fileName(title))
+        write(file, body)
+        return checkNotNull(load(path(file))).note
+    }
+
+    @Synchronized
+    override fun append(id: Long, text: String): Note? {
+        val path = ids.pathOf(id) ?: return null
+        val read = load(path, fresh = true) ?: return null
+        val body = read.note.body
+        write(File(root, path), encode(if (body.isEmpty()) text else "$body\n$text", read))
+        return load(path, fresh = true)?.note
+    }
+
+    @Synchronized
+    override fun replaceIfUnchanged(expected: Note, title: String, body: String): Boolean {
+        val path = ids.pathOf(expected.id) ?: return false
+        val read = load(path, fresh = true) ?: return false
+        if (read.note.title != expected.title || read.note.body != expected.body) return false
+        val file = File(root, path)
+        if (body != expected.body) write(file, encode(body, read))
+        if (title != expected.title) {
+            val target = free(file.parentFile ?: root, fileName(title))
+            if (!file.renameTo(target)) return false
+            cache.remove(path)
+            ids.moved(path, path(target))
+        }
+        return true
+    }
+
+    /** Moves the file to the vault's .trash folder, which is also what Obsidian can do. */
+    @Synchronized
+    override fun deleteIfUnchanged(expected: Note): Boolean {
+        val path = ids.pathOf(expected.id) ?: return false
+        val read = load(path, fresh = true) ?: return false
+        if (read.note.title != expected.title || read.note.body != expected.body) return false
+        val trash = File(root, ".trash").apply { mkdirs() }
+        cache.remove(path)
+        return File(root, path).renameTo(free(trash, expected.title))
+    }
+
+    private fun load(path: String, fresh: Boolean = false): Read? {
+        val file = File(root, path)
+        if (!file.isFile) return null
+        val time = file.lastModified()
+        val size = file.length()
+        if (!fresh) cache[path]?.let { if (it.note.updatedAt == time && it.size == size) return it }
+        val raw = try {
+            file.readText()
+        } catch (_: IOException) {
+            return null
+        }
+        val crlf = raw.contains("\r\n")
+        val text = if (crlf) raw.replace("\r\n", "\n") else raw
+        val note = Note(ids.idOf(path), file.nameWithoutExtension, text.removeSuffix("\n"), time)
+        return Read(note, size, crlf, text.endsWith("\n")).also { cache[path] = it }
+    }
+
+    private fun encode(body: String, read: Read): String {
+        val text = if (read.endsWithNewline) body + "\n" else body
+        return if (read.crlf) text.replace("\n", "\r\n") else text
+    }
+
+    /** Writes beside the file and then renames, so a crash can't leave half a note. */
+    private fun write(file: File, text: String) {
+        val temporary = File(file.parentFile, ".${file.name}.tmp")
+        try {
+            temporary.writeText(text)
+            if (!temporary.renameTo(file)) throw IOException("The note could not be written to the vault")
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    private fun path(file: File) = file.relativeTo(root).path
+
+    private fun free(folder: File, name: String): File =
+        generateSequence(1) { it + 1 }.map { File(folder, if (it == 1) "$name.md" else "$name $it.md") }.first { !it.exists() }
+
+    companion object {
+        private const val MAX_BYTES = 1_000_000L
+
+        /** Leaves out what Android, or links in Obsidian, can't have in a file name. */
+        fun fileName(title: String): String =
+            title.replace(Regex("[\\\\/:*?\"<>|#^\\[\\]\\p{Cntrl}]+"), " ").replace(Regex("\\s+"), " ").trim(' ', '.').take(80).trim().ifEmpty { "Note" }
+
+        /** Folders with an .obsidian folder inside. */
+        fun find(storage: File): List<File> =
+            storage.walkTopDown().maxDepth(5)
+                .onEnter { it == storage || (!it.name.startsWith(".") && it != File(storage, "Android")) }
+                .filter { it.isDirectory && File(it, ".obsidian").isDirectory }
+                .sortedByDescending { File(it, ".obsidian").lastModified() }
+                .toList()
+    }
+}
