@@ -111,3 +111,7 @@ The model is unloaded after five minutes in the background. The time taken by th
 ## Privacy
 
 Internet access is used only for the model download. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off, so use **Export** in the notes list to keep a copy. The export has the text only, not the recordings. Uninstalling the app deletes those notes, their recordings, the instructions and the model, but not a vault.
+
+## License
+
+The code is under the [MIT License](LICENSE). This does not cover the Gemma model, which the app downloads separately under its own terms, or the libraries the app uses. The Gradle wrapper files (`gradlew`, `gradlew.bat`, `gradle/wrapper/`) are under the Apache License 2.0.

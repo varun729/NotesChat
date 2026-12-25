@@ -8,15 +8,19 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Test and build
-        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+        # Maven Central sometimes refuses downloads for a while (429), so a failed build is tried once more.
+        run: |
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease ||
+            { sleep 120; ./gradlew --no-daemon testDebugUnitTest assembleRelease; }
       - uses: actions/upload-artifact@v4
         with:
           name: NotesChat
