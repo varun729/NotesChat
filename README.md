@@ -10,7 +10,7 @@ A chat interface to your notes, with Gemma 4 E4B running on the phone. Built for
 - **Speech:** tap the microphone and talk in Hindi, English or a mix, for up to three minutes. The words appear in the input box in Roman letters. Nothing is used until you have checked them and tapped Send.
 - **Voice recordings:** while listening, turn on *Keep the recording, up to 30 seconds*. The sound is stored with the note you send and can be played from it.
 - **Instructions:** say something like "from now on, all my todo tasks should go in one note", or open *Instructions* in the menu. They apply to every later message. "Add a rule: ..." only ever adds below the others. "Reorganise my rules into one paragraph" suggests a new wording, which replaces the old one once you confirm it.
-- **Obsidian:** optionally, the notes are the Markdown files of a vault on the phone. Use the menu, then *Obsidian vault*.
+- **Obsidian:** pick a vault under *Obsidian vault* in the menu, and the notes are the Markdown files in it. Until then they are kept in the app.
 
 ## Build
 
@@ -24,7 +24,7 @@ On first launch, tap **Download model** (3.7 GB, once, and 165 MB for the small 
 
 ### Signing
 
-Android installs an update over the old version, and keeps the notes, only if both are signed with the same key. To use a key of your own, put `keystore.properties` in this folder:
+Android installs an update over the old version, and keeps the instructions and any notes in the app, only if both are signed with the same key. To use a key of your own, put `keystore.properties` in this folder:
 
 ```
 file=personal.keystore
@@ -71,12 +71,12 @@ On 52 new lines (English, Hindi and Hinglish) that were not used to choose the l
 
 ## Consolidating notes
 
-*Consolidate notes* in the menu, or "consolidate all my notes" in the chat, looks for notes that belong together, in a vault or in the app. It first describes the plan: how many notes would become how many, and which note takes in which. Each set has a checkbox. Nothing changes before the user confirms.
+*Consolidate notes* in the menu, or "consolidate all my notes" in the chat, looks for notes that belong together. With a vault, the plan covers the notes in the vault together with any that are still in the app, and those move to the vault first. Without one, it covers the notes in the app. It first describes the plan: how many notes would become how many, and which note takes in which. Each set has a checkbox. Nothing changes before the user confirms.
 
 - **Finding:** EmbeddingGemma 2 proposes sets of notes close in meaning, within one folder. Gemma 4 then names the subject of each note and says which have the same one. On two made-up vaults (68 notes) it found 16 of 23 pairs that belong together, and joined no wrong ones.
 - **Joining** (`core/Consolidation.kt`) is done by code, not by a model. The longest note stays and takes in the others word for word, each under a heading with its old title. Only exact repeats of a line are left out. The other files move to `.trash`.
 - **Left alone:** notes that others or a canvas link to, notes with properties, and notes named in the instructions are never merged away, but can take in others. Daily notes, templates, drawings, empty and very long notes take no part.
-- **Undo** puts all files back, unless the joined note was edited since. For this, the old texts are kept in the app until the chat is cleared.
+- **Undo** puts all files back, unless the joined note was edited since or `.trash` was emptied. The version of the joined note from before is kept in `.trash` too. Notes that moved to the vault stay there. Without a vault, the old versions are kept in the app until the chat is cleared.
 - A set is skipped if one of its notes changed after the plan was made.
 
 ## Instructions
@@ -117,9 +117,16 @@ Gemma writes names as it hears them, so one name can come out in several spellin
 - If the model does not put the message in a note, the app adds it to a note called "Voice notes", so the recording is not lost.
 - The model sees only "(voice recording)" in place of the file name.
 - A recording file is deleted only after you confirm that deletion itself. When the last text that uses it is deleted or undone, a card asks "Delete the recording too?", and the file stays until you answer. *Keep* puts it in "Voice notes", and so does clearing the chat without answering. In a vault, a deleted recording moves to `.trash`.
+- Until it is sent, a new recording waits in the app's own storage.
 - Removing a recording that is not sent yet, or cancelling while one is being kept, also asks first.
 
 ## Obsidian vaults
+
+Once a vault is picked, all notes and recordings go into it and nowhere else. If the vault can't be opened later, the app says so and takes no messages until it is back or another one is chosen.
+
+Notes from before a vault was picked are still in the app at that point. A line above the message box says how many there are, with *Move to vault*, and *Consolidate notes* moves them too. A note leaves the app only after it is in the vault.
+
+The app always stores the instructions, the names for speech, the settings, the models, and the chat. The chat can repeat lines from notes until you clear it.
 
 `core/VaultNotes.kt` works on the vault's `.md` files. File names are titles, new notes go in the vault's top folder, and deleted notes move to its `.trash` folder. Front matter, line endings and the final newline are kept. A file that changed in Obsidian after a change was suggested is left alone.
 
@@ -144,7 +151,7 @@ The model is unloaded after five minutes in the background. The time taken by th
 
 ## Privacy
 
-Internet access is used only for the model downloads. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off, so use **Export** in the notes list to keep a copy. The export has the text only, not the recordings. Uninstalling the app deletes those notes, their recordings, the instructions and the model, but not a vault.
+Internet access is used only for the model downloads. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off. **Export** in the notes list shares the text of all notes, without the recordings. Uninstalling the app deletes the instructions, the chat, the models and any notes still in the app, but nothing in the vault.
 
 ## License
 

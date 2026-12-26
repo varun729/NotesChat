@@ -26,6 +26,8 @@ import dev.noteschat.core.Change
 import dev.noteschat.core.Consolidation
 import dev.noteschat.core.Speech
 import dev.noteschat.core.LineRef
+import dev.noteschat.core.Meaning
+import dev.noteschat.core.VaultNotes
 import dev.noteschat.data.NotesDb
 import dev.noteschat.llm.Player
 import dev.noteschat.ui.AppTheme
@@ -39,12 +41,14 @@ import dev.noteschat.ui.RecordingAccess
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowEnvironment
 
 /** The real screens, controller and database. Only the model is missing. */
 @RunWith(RobolectricTestRunner::class)
@@ -53,6 +57,19 @@ import org.robolectric.annotation.GraphicsMode
 class ScreenTest {
     @get:Rule val compose = createComposeRule()
     private val context = ApplicationProvider.getApplicationContext<NotesChatApp>()
+
+    private val vault = File(context.cacheDir, "vault")
+    private val recordings = File(vault, "Recordings")
+
+    @Before fun chooseVault() {
+        File(vault, ".obsidian").mkdirs()
+        choose(vault.path)
+    }
+
+    private fun choose(path: String?) = context.getSharedPreferences("notes", Context.MODE_PRIVATE).edit().putString("vault", path).commit()
+
+    /** The vault as the app sees it, with the same note numbers. */
+    private fun notes() = VaultNotes(vault, NotesDb(context))
 
     private fun shot(name: String) {
         val file = File("build/shots/$name.png").apply { parentFile!!.mkdirs() }
@@ -63,12 +80,13 @@ class ScreenTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
     /** Fills the database as a chat would, and shows it with a new controller, as after a restart. */
-    private fun chat(): NotesDb {
+    private fun chat(): VaultNotes {
         val db = NotesDb(context)
-        db.create("Renovation", "Paint: shade 7862\nPlumber comes Tuesday at 10")
-        db.create("Shopping list", "milk\neggs\nbread")
-        db.append(2, "coffee")
-        db.create("Old wifi", "mango-4471")
+        val notes = notes()
+        notes.create("Renovation", "Paint: shade 7862\nPlumber comes Tuesday at 10")
+        notes.create("Shopping list", "milk\neggs\nbread")
+        notes.append(2, "coffee")
+        notes.create("Old wifi", "mango-4471")
         db.insertMessage(true, "add coffee to the shopping list")
         db.updateMessage(db.insertMessage(false, "I have added coffee to \"Shopping list\".")
             .copy(cards = listOf(Card.Added("a", 2, "Shopping list", "coffee", createdNote = false))))
@@ -85,10 +103,11 @@ class ScreenTest {
             }
         }
         waitFor("Delete the note Old wifi")
-        return db
+        return notes
     }
 
     @Test fun `the app opens on the download screen`() {
+        choose(null)
         ActivityScenario.launch(MainActivity::class.java).use { it.onActivity { a -> assertEquals(false, a.isFinishing) } }
         val controller = ChatController(context).also { it.onForeground() }
         compose.setContent { NotesChatUi(controller) }
@@ -96,9 +115,85 @@ class ScreenTest {
         shot("1-setup")
     }
 
+    @Test fun `without a vault, joining notes and undoing it work in the app`() {
+        val db = NotesDb(context)
+        val dentist = db.create("Dentist", "Friday 4 pm")
+        val tooth = db.create("Tooth", "Ask about fees")
+        val planned = Consolidation.planned(Consolidation.Group(dentist, listOf(tooth)))
+        val before = Consolidation.apply(planned, db)!!
+        assertEquals(mapOf("Dentist" to "Friday 4 pm\n\n## Tooth\n\nAsk about fees"), db.all().associate { it.title to it.body })
+        assertEquals(true, Consolidation.undo(before, db))
+        assertEquals(mapOf("Dentist" to "Friday 4 pm", "Tooth" to "Ask about fees"), db.all().associate { it.title to it.body })
+        assertEquals(false, db.inTrash(before.copy))
+        val again = Consolidation.apply(Consolidation.planned(Consolidation.Group(db.get(dentist.id)!!, listOf(db.get(tooth.id)!!))), db)!!
+        db.clearMessages()
+        assertEquals(false, Consolidation.undo(again, db))
+        assertEquals(1, db.all().size)
+    }
+
+    /** Version 0.9 had no trash table. */
+    @Test fun `an update keeps the notes in the app`() {
+        choose(null)
+        context.deleteDatabase("notes.db")
+        context.openOrCreateDatabase("notes.db", Context.MODE_PRIVATE, null).use {
+            it.execSQL("CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL)")
+            it.execSQL("INSERT INTO notes (title, body, updated_at) VALUES ('Gym', 'Monday', 1)")
+            it.version = 1
+        }
+        val db = NotesDb(context)
+        assertEquals("Monday", db.all().single().body)
+        assertEquals(true, db.copyToTrash(db.all().single()) != null)
+    }
+
+    @Test fun `a vault that is gone is not made anew, and nothing is kept elsewhere`() {
+        ShadowEnvironment.addExternalDir("phone")
+        val controller = ChatController(context).also { it.onForeground() }
+        compose.setContent { NotesChatUi(controller) }
+        waitFor("Download model")
+        vault.deleteRecursively()
+        val unsent = sound(2, File(context.filesDir, "unsent"))
+        controller.send("wifi is mango-4471")
+        controller.onForeground()
+        waitFor("can't be opened")
+        shot("1-lost")
+        assertEquals(false, vault.exists())
+        assertEquals(true, unsent.isFile)
+        assertEquals(emptyList<Any>(), NotesDb(context).all())
+    }
+
+    @Test fun `notes stay in the app until a vault is picked, and then move there when the user says so`() {
+        choose(null)
+        val db = NotesDb(context)
+        val old = File(context.filesDir, "recordings")
+        val linked = sound(3, old)
+        val loose = File(old, "Voice 2026-12-24 080000.wav").apply { writeText("sound") }
+        for ((title, body) in listOf("Gym" to "Monday\n![[${linked.name}]]", "Dentist" to "Friday 4 pm"))
+            db.create(title, body)
+        File(vault, "Dentist.md").writeText("Another note")
+        val controller = ChatController(context).also { it.onForeground() }
+        compose.setContent { NotesChatUi(controller) }
+        compose.waitUntil(10_000) { controller.notes.value.size == 2 }
+        assertEquals(0, controller.leftNotes.value)
+        controller.useVault(vault.path)
+        compose.waitUntil(10_000) { controller.leftNotes.value == 3 && !controller.busy.value }
+        assertEquals(2, db.all().size)
+        assertEquals(1, notes().all().size)
+        controller.onForeground()
+        compose.waitUntil(10_000) { controller.leftNotes.value == 3 }
+        controller.moveLeftNotes()
+        compose.waitUntil(10_000) { controller.leftNotes.value == 0 && !controller.busy.value }
+        assertEquals(
+            mapOf("Dentist" to "Another note", "Dentist 2" to "Friday 4 pm", "Gym" to "Monday\n![[${linked.name}]]", "Voice notes" to "![[${loose.name}]]"),
+            notes().all().associate { it.title to it.body },
+        )
+        assertEquals(setOf(linked.name, loose.name), recordings.list()!!.toSet())
+        assertEquals(emptyList<File>(), old.listFiles()!!.toList())
+        assertEquals(emptyList<Any>(), db.all())
+    }
+
     @Test fun `buttons apply exactly what the cards show`() {
-        val db = chat()
-        assertEquals("Paint: shade 7862\nPlumber comes Tuesday at 10", db.get(1)!!.body)
+        val notes = chat()
+        assertEquals("Paint: shade 7862\nPlumber comes Tuesday at 10", notes.get(1)!!.body)
         shot("2-waiting")
         compose.onNodeWithText("Change").performClick()
         waitFor("Changed")
@@ -106,15 +201,16 @@ class ScreenTest {
         waitFor("Deleted")
         compose.onNodeWithText("Undo").performClick()
         waitFor("Taken back")
-        assertEquals("Paint: shade 7862\nPlumber comes Tuesday at 11", db.get(1)!!.body)
-        assertEquals("milk\neggs\nbread", db.get(2)!!.body)
-        assertNull(db.get(3))
+        assertEquals("Paint: shade 7862\nPlumber comes Tuesday at 11", notes.get(1)!!.body)
+        assertEquals("milk\neggs\nbread", notes.get(2)!!.body)
+        assertNull(notes.get(3))
         shot("3-done")
     }
 
     @Test fun `renaming a note offers to update the instruction that names it`() {
         val db = NotesDb(context)
-        db.create("Todo tasks", "call bank")
+        val notes = notes()
+        notes.create("Todo tasks", "call bank")
         db.updateMessage(db.insertMessage(false, "The new title is waiting for your confirmation.")
             .copy(cards = listOf(Card.Proposal("r", Change.RenameNote(1, "Todo tasks", "Work list")))))
         val controller = ChatController(context)
@@ -128,7 +224,7 @@ class ScreenTest {
         waitFor("Rename note")
         compose.onNodeWithText("Change").performClick()
         waitFor("Change an instruction")
-        assertEquals("Work list", db.get(1)!!.title)
+        assertEquals("Work list", notes.get(1)!!.title)
         assertEquals("Put all todo tasks in the note Todo tasks\nAnswer briefly", controller.instructions.value)
         shot("8-rename")
         compose.onNodeWithText("Change").performClick()
@@ -137,13 +233,13 @@ class ScreenTest {
     }
 
     @Test fun `cancel changes nothing`() {
-        val db = chat()
+        val notes = chat()
         compose.onAllNodesWithText("Cancel")[0].performClick()
         waitFor("Nothing was changed")
         compose.onAllNodesWithText("Cancel")[0].performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Cancel").fetchSemanticsNodes().isEmpty() }
-        assertEquals("Paint: shade 7862\nPlumber comes Tuesday at 10", db.get(1)!!.body)
-        assertEquals("mango-4471", db.get(3)!!.body)
+        assertEquals("Paint: shade 7862\nPlumber comes Tuesday at 10", notes.get(1)!!.body)
+        assertEquals("mango-4471", notes.get(3)!!.body)
     }
 
     @Test fun `speech is only sent after the user checks it`() {
@@ -182,7 +278,7 @@ class ScreenTest {
         val unsent = sound(12, File(context.filesDir, "unsent"))
         val controller = ChatController(context) // Finds the recording again, as after a restart.
         assertEquals(unsent, controller.recording.value)
-        val kept = File(context.filesDir, "recordings/${unsent.name}")
+        val kept = File(recordings, unsent.name)
         controller.send("")
         compose.setContent { NotesChatUi(controller) }
         compose.waitUntil(10_000) { controller.notes.value.any { it.title == "Voice notes" } && !controller.busy.value }
@@ -191,7 +287,7 @@ class ScreenTest {
         val card = controller.messages.value.last().cards.single() as Card.Added
         controller.undo(controller.messages.value.last().id, card.id)
         waitFor("Delete the recording too?")
-        assertEquals(emptyList<Any>(), NotesDb(context).all())
+        assertEquals(emptyList<Any>(), notes().all())
         assertEquals(true, kept.isFile)
         shot("10-ask")
         controller.send("yes")
@@ -202,11 +298,12 @@ class ScreenTest {
         compose.onNodeWithText("Delete recording").performClick()
         compose.waitUntil(10_000) { !kept.exists() }
         waitFor("Deleted")
+        assertEquals(true, File(vault, ".trash/${kept.name}").isFile)
     }
 
     @Test fun `a recording without an answer is kept when the chat is cleared`() {
         val unsent = sound(3, File(context.filesDir, "unsent"))
-        val kept = File(context.filesDir, "recordings/${unsent.name}")
+        val kept = File(recordings, unsent.name)
         val controller = ChatController(context)
         controller.send("")
         compose.waitUntil(10_000) { controller.notes.value.isNotEmpty() && !controller.busy.value }
@@ -215,7 +312,7 @@ class ScreenTest {
         compose.waitUntil(10_000) { controller.messages.value.last().cards.size == 2 }
         controller.clearChat()
         compose.waitUntil(10_000) { controller.messages.value.isEmpty() && !controller.busy.value }
-        assertEquals("![[${kept.name}]]", NotesDb(context).all().single().body)
+        assertEquals("![[${kept.name}]]", notes().all().single().body)
         assertEquals(true, kept.isFile)
     }
 
@@ -245,34 +342,36 @@ class ScreenTest {
     }
 
     @Test fun `deleting a note keeps its recording until that is confirmed too`() {
-        val kept = sound(4, File(context.filesDir, "recordings"))
+        val kept = sound(4, recordings)
         val body = "Monday\n![[${kept.name}]]"
         val db = NotesDb(context)
-        val note = db.create("Gym", body)
+        val notes = notes()
+        val note = notes.create("Gym", body)
         val question = db.insertMessage(false, "Delete it?")
         db.updateMessage(question.copy(cards = listOf(Card.Proposal("p", Change.DeleteNote(note.id, "Gym", body)))))
         val controller = ChatController(context)
         compose.waitUntil(10_000) { controller.messages.value.isNotEmpty() }
         controller.confirm(question.id, "p")
         compose.waitUntil(10_000) { controller.messages.value.single().cards.size == 2 }
-        assertEquals(emptyList<Any>(), NotesDb(context).all())
+        assertEquals(emptyList<Any>(), notes().all())
         assertEquals(true, kept.isFile)
         controller.answerRecording(question.id, controller.messages.value.single().cards.last().id, delete = false)
         compose.waitUntil(10_000) { controller.notes.value.any { it.title == "Voice notes" } }
-        assertEquals("![[${kept.name}]]", NotesDb(context).all().single().body)
+        assertEquals("![[${kept.name}]]", notes().all().single().body)
         assertEquals(true, kept.isFile)
     }
 
     @Test fun `answering another question leaves a waiting recording alone`() {
         val db = NotesDb(context)
-        val note = db.create("Gym", "Monday")
+        val notes = notes()
+        val note = notes.create("Gym", "Monday")
         val question = db.insertMessage(false, "Delete it?")
         db.updateMessage(question.copy(cards = listOf(Card.Proposal("p", Change.DeleteNote(note.id, "Gym", "Monday")))))
         val unsent = sound(4, File(context.filesDir, "unsent"))
         val controller = ChatController(context)
         controller.send("yes")
         compose.waitUntil(10_000) { controller.messages.value.size == 3 && !controller.busy.value }
-        assertEquals(emptyList<Any>(), NotesDb(context).all())
+        assertEquals(emptyList<Any>(), notes().all())
         assertEquals(true, unsent.isFile)
         assertEquals(unsent, controller.recording.value)
     }
@@ -282,7 +381,7 @@ class ScreenTest {
         val controller = ChatController(context)
         controller.send("call the plumber")
         compose.waitUntil(10_000) { controller.notes.value.isNotEmpty() && !controller.busy.value }
-        val body = NotesDb(context).all().single().body
+        val body = notes().all().single().body
         assertEquals(true, body.contains(": call the plumber\n![[Voice 2026-12-25 200612.wav]]"))
         compose.setContent {
             CompositionLocalProvider(LocalRecordings provides RecordingAccess(controller.player, controller::findRecording)) {
@@ -295,6 +394,7 @@ class ScreenTest {
 
     @Test fun `a rewritten set of rules shows what may be missing, and waits`() {
         val db = NotesDb(context)
+        val notes = notes()
         val old = "Put todo tasks in the note Todo tasks\nAnswer in Hinglish\nNever use emojis"
         val new = "Put all todo tasks in the note Todo tasks, and answer in Hinglish."
         val message = db.insertMessage(false, "Here is a new wording.")
@@ -312,9 +412,10 @@ class ScreenTest {
 
     @Test fun `duplicate and similar cards survive a restart and do only what is tapped`() {
         val db = NotesDb(context)
-        val shopping = db.create("Shopping list", "milk\neggs")
-        val dentist = db.create("Dentist", "Friday 1 January at 4 pm")
-        val new = db.create("Dentist visit", "Dentist is on 1 January at 5 pm")
+        val notes = notes()
+        val shopping = notes.create("Shopping list", "milk\neggs")
+        val dentist = notes.create("Dentist", "Friday 1 January at 4 pm")
+        val new = notes.create("Dentist visit", "Dentist is on 1 January at 5 pm")
         val message = db.insertMessage(false, "Saved.")
         db.updateMessage(message.copy(cards = listOf(
             Card.Duplicate("d", shopping.id, "Shopping list", "milk"),
@@ -326,25 +427,26 @@ class ScreenTest {
         shot("13-similar")
         controller.send("yes")
         waitFor("Please use the buttons above")
-        assertEquals(3, NotesDb(context).all().size)
+        assertEquals(3, notes().all().size)
         compose.onNodeWithText("Replace").performClick()
         waitFor("Replaced")
         compose.onNodeWithText("Add it again").performClick()
         waitFor("Added again")
-        val notes = NotesDb(context).all().associate { it.title to it.body }
-        assertEquals(mapOf("Shopping list" to "milk\neggs\nmilk", "Dentist" to "Dentist is on 1 January at 5 pm"), notes)
+        val saved = notes().all().associate { it.title to it.body }
+        assertEquals(mapOf("Shopping list" to "milk\neggs\nmilk", "Dentist" to "Dentist is on 1 January at 5 pm"), saved)
     }
 
     @Test fun `a plan changes nothing until it is confirmed, joins only what is chosen, and can be undone`() {
         val db = NotesDb(context)
-        val dentist = db.create("Dentist", "Friday 4 pm")
-        val tooth = db.create("Tooth", "Ask about fees")
-        val car = db.create("Car", "Tyres 33 psi")
-        val service = db.create("Car service", "12 January")
+        val notes = notes()
+        val dentist = notes.create("Dentist", "Friday 4 pm")
+        val tooth = notes.create("Tooth", "Ask about fees")
+        val car = notes.create("Car", "Tyres 33 psi")
+        val service = notes.create("Car service", "12 January")
         val groups = listOf(Consolidation.Group(dentist, listOf(tooth)), Consolidation.Group(car, listOf(service)))
         val message = db.insertMessage(false, Consolidation.summary(12, groups, vault = true))
         db.updateMessage(message.copy(cards = listOf(Card.Plan("p", groups.map(Consolidation::planned)))))
-        fun state() = NotesDb(context).all().associate { it.title to it.body }
+        fun state() = notes().all().associate { it.title to it.body }
         val start = state()
         val controller = ChatController(context)
         compose.setContent { NotesChatUi(controller) }
@@ -363,6 +465,41 @@ class ScreenTest {
         assertEquals(start, state())
     }
 
+    @Test fun `with a vault, the plan first moves the notes left in the app and then joins them with the others`() {
+        val db = NotesDb(context)
+        File(vault, "Health").mkdirs()
+        File(vault, "Health/Dentist.md").writeText("Friday 4 pm\n")
+        File(vault, "Car.md").writeText("Tyres 33 psi\n")
+        db.create("Tooth", "Ask about fees")
+        db.create("Car", "Service on 12 January")
+        db.create("Wifi", "mango-4471")
+        val alike = object : Meaning {
+            override fun scores(text: String, lines: List<String>) = DoubleArray(lines.size) { if ("Dentist" in lines[it] && "Tooth" in text) 0.9 else 0.1 }
+        }
+        val all = Consolidation.together(notes().all(), db.all(), alike)
+        assertEquals(mapOf("Tooth" to "Health", "Car" to "", "Wifi" to ""), all.filter { it.id < 0 }.associate { it.title to it.folder })
+        val groups = listOf("Health", "").map { folder ->
+            Consolidation.group(all.filter { it.folder == folder && it.title != "Wifi" }) { false }!!
+        }
+        val message = db.insertMessage(false, Consolidation.summary(5, groups, vault = true, move = 3))
+        db.updateMessage(message.copy(cards = listOf(Card.Plan("p", groups.map(Consolidation::planned), move = 3))))
+        val controller = ChatController(context)
+        compose.setContent { NotesChatUi(controller) }
+        waitFor("Move and join all")
+        shot("16-move")
+        assertEquals(3, db.all().size)
+        assertEquals(2, notes().all().size)
+        compose.onNodeWithText("Move and join all").performClick()
+        waitFor("Moved 3 notes to the vault. Joined 4 notes into 2.")
+        assertEquals(emptyList<Any>(), db.all())
+        assertEquals("Friday 4 pm\n\n## Tooth\n\nAsk about fees\n", File(vault, "Health/Dentist.md").readText())
+        assertEquals("Tyres 33 psi\n\n## Car\n\nService on 12 January\n", File(vault, "Car.md").readText())
+        assertEquals("mango-4471", File(vault, "Wifi.md").readText())
+        compose.onNodeWithText("Undo").performClick()
+        waitFor("now all in the vault")
+        assertEquals(setOf("Dentist", "Car", "Tooth", "Car 2", "Wifi"), notes().all().map { it.title }.toSet())
+    }
+
     @Test fun `names are saved in the app`() {
         val controller = ChatController(context)
         controller.saveInstructions("Homework of Ishaan goes in School")
@@ -377,18 +514,18 @@ class ScreenTest {
 
     /** The file and key names were set in version 0.2. Renaming them would lose the instructions in an update. */
     @Test fun `instructions survive an update and never go to the vault`() {
-        val vault = File(context.cacheDir, "vault").apply { File(this, ".obsidian").mkdirs() }
+        val other = File(context.cacheDir, "other").apply { File(this, ".obsidian").mkdirs() }
         context.getSharedPreferences("instructions", Context.MODE_PRIVATE).edit().putString("text", "Answer in Hinglish").commit()
         val controller = ChatController(context)
         assertEquals("Answer in Hinglish", controller.instructions.value)
-        controller.useVault(vault.path)
-        compose.waitUntil(10_000) { controller.vault.value == vault.path && !controller.busy.value }
+        controller.useVault(other.path)
+        compose.waitUntil(10_000) { controller.vault.value == other.path && !controller.busy.value }
         controller.saveInstructions("Answer in English")
         assertEquals("Answer in English", ChatController(context).instructions.value)
-        controller.useVault(null)
-        compose.waitUntil(10_000) { controller.vault.value == null && !controller.busy.value }
+        controller.useVault(vault.path)
+        compose.waitUntil(10_000) { controller.vault.value == vault.path && !controller.busy.value }
         assertEquals("Answer in English", controller.instructions.value)
-        assertEquals(emptyList<File>(), vault.walkTopDown().filter { it.isFile }.toList())
+        assertEquals(emptyList<File>(), (vault.walkTopDown() + other.walkTopDown()).filter { it.isFile }.toList())
     }
 
     @Test fun `instructions are edited and saved`() {

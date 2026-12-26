@@ -27,7 +27,15 @@ class FakeNotes : EditableNotes {
         return true
     }
 
-    override fun restore(note: Note): Boolean = map.putIfAbsent(note.id, note) == null
+    private val trash = HashMap<String, Note>()
+    override fun toTrash(expected: Note): String? = copyToTrash(expected).takeIf { deleteIfUnchanged(expected) }
+    override fun copyToTrash(expected: Note): String? = map[expected.id]?.let { n -> "${trash.size}".also { trash[it] = n } }
+    override fun inTrash(name: String) = name in trash
+    override fun takeBack(id: Long, name: String, replace: Boolean): Boolean {
+        if (id in map && !replace) return false
+        map[id] = trash.remove(name) ?: return false
+        return true
+    }
 
     override fun deleteIfUnchanged(expected: Note): Boolean {
         val n = map[expected.id] ?: return false

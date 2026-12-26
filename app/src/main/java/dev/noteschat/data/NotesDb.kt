@@ -9,7 +9,7 @@ import dev.noteschat.core.EditableNotes
 import dev.noteschat.core.Note
 import dev.noteschat.core.PathIds
 
-class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1), EditableNotes, PathIds {
+class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 2), EditableNotes, PathIds {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.enableWriteAheadLogging()
@@ -25,11 +25,12 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1)
                 "text TEXT NOT NULL, cards TEXT NOT NULL, created_at INTEGER NOT NULL)",
         )
         db.execSQL("CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS trash (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = onCreate(db)
 
-    // Notes
+    // Notes, as long as no vault is chosen
 
     override fun all(): List<Note> =
         readableDatabase.rawQuery("SELECT id, title, body, updated_at FROM notes ORDER BY updated_at DESC", null)
@@ -41,12 +42,7 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1)
 
     override fun create(title: String, body: String): Note {
         val now = System.currentTimeMillis()
-        val values = ContentValues().apply {
-            put("title", title)
-            put("body", body)
-            put("updated_at", now)
-        }
-        return Note(writableDatabase.insertOrThrow("notes", null, values), title, body, now)
+        return Note(writableDatabase.insertOrThrow("notes", null, values(title, body, now)), title, body, now)
     }
 
     override fun append(id: Long, text: String): Note? {
@@ -57,26 +53,49 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1)
         return get(id)
     }
 
-    override fun replaceIfUnchanged(expected: Note, title: String, body: String): Boolean {
-        val values = ContentValues().apply {
-            put("title", title)
-            put("body", body)
-            put("updated_at", System.currentTimeMillis())
-        }
-        return writableDatabase.update("notes", values, UNCHANGED, expected.key()) == 1
-    }
+    override fun replaceIfUnchanged(expected: Note, title: String, body: String): Boolean =
+        writableDatabase.update("notes", values(title, body), UNCHANGED, expected.key()) == 1
 
     override fun deleteIfUnchanged(expected: Note): Boolean =
         writableDatabase.delete("notes", UNCHANGED, expected.key()) == 1
 
-    override fun restore(note: Note): Boolean {
-        val values = ContentValues().apply {
-            put("id", note.id)
-            put("title", note.title)
-            put("body", note.body)
-            put("updated_at", System.currentTimeMillis())
+    override fun toTrash(expected: Note): String? = atOnce {
+        copyToTrash(expected)?.takeIf { deleteIfUnchanged(expected) }
+    }
+
+    override fun copyToTrash(expected: Note): String? {
+        val now = get(expected.id) ?: return null
+        if (now.title != expected.title || now.body != expected.body) return null
+        return "${writableDatabase.insertOrThrow("trash", null, values(now.title, now.body, null))}"
+    }
+
+    override fun inTrash(name: String): Boolean = trashed(name) != null
+
+    override fun takeBack(id: Long, name: String, replace: Boolean): Boolean = atOnce {
+        val (title, body) = trashed(name) ?: return@atOnce false
+        if (get(id) != null && !replace) return@atOnce false
+        writableDatabase.replaceOrThrow("notes", null, values(title, body).apply { put("id", id) })
+        writableDatabase.delete("trash", "id = ?", arrayOf(name))
+        true
+    }
+
+    private fun trashed(name: String): Pair<String, String>? =
+        readableDatabase.rawQuery("SELECT title, body FROM trash WHERE id = ?", arrayOf(name)).rows { getString(0) to getString(1) }.firstOrNull()
+
+    private fun values(title: String, body: String, time: Long? = System.currentTimeMillis()) = ContentValues().apply {
+        put("title", title)
+        put("body", body)
+        if (time != null) put("updated_at", time)
+    }
+
+    private fun <T> atOnce(work: () -> T): T {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            return work().also { db.setTransactionSuccessful() }
+        } finally {
+            db.endTransaction()
         }
-        return writableDatabase.insert("notes", null, values) != -1L
     }
 
     // Numbers for the files of an Obsidian vault
@@ -126,8 +145,10 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1)
         writableDatabase.update("messages", values, "id = ?", arrayOf("${message.id}"))
     }
 
+    /** Also empties the trash, which only serves the Undo of a card in the chat. */
     fun clearMessages() {
         writableDatabase.delete("messages", null, null)
+        writableDatabase.delete("trash", null, null)
     }
 
     private fun Note.key() = arrayOf("$id", title, body)

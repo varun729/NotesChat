@@ -24,7 +24,6 @@ import dev.noteschat.core.WithInstructions
 import dev.noteschat.core.describe
 import dev.noteschat.data.ChatMessage
 import dev.noteschat.data.NotesDb
-import dev.noteschat.data.UndoFile
 import dev.noteschat.llm.GemmaEngine
 import dev.noteschat.llm.MeaningEngine
 import dev.noteschat.llm.ModelFile
@@ -93,6 +92,14 @@ class ChatController(private val context: Context) {
 
     /** The path of the Obsidian vault in use, or null when the notes are kept inside this app. */
     val vault: StateFlow<String?> = _vault.asStateFlow()
+    private val _leftNotes = MutableStateFlow(0)
+    private val _vaultOpen = MutableStateFlow(canOpenVault())
+
+    /** False if a vault is chosen but can't be read right now. Notes are then not kept elsewhere. */
+    val vaultOpen: StateFlow<Boolean> = _vaultOpen.asStateFlow()
+
+    /** How many notes are still in the app although a vault is chosen now. */
+    val leftNotes: StateFlow<Int> = _leftNotes.asStateFlow()
     @Volatile private var store: EditableNotes = openStore()
     @Volatile private var recordings: Recordings = openRecordings()
     private val modelFile = ModelFile.gemma(context)
@@ -166,6 +173,9 @@ class ChatController(private val context: Context) {
     private val historyLoaded = scope.launch { synchronized(_messages) { _messages.value = db.messages(300) } }
 
     init {
+        scope.launch { countLeft() }
+        // Version 0.9 kept old texts here. Undoing now works from the vault's trash.
+        File(context.filesDir, "undo").deleteRecursively()
         // Gets the changed system prompt ready while the user reads, instead of at the next message.
         scope.launch {
             _instructions.drop(1).collectLatest { text ->
@@ -414,7 +424,7 @@ class ChatController(private val context: Context) {
 
     private fun send(input: String, sound: File?) {
         val text = input.trim()
-        if ((text.isEmpty() && sound == null) || !_busy.compareAndSet(false, true)) return
+        if ((text.isEmpty() && sound == null) || !checkVault() || !_busy.compareAndSet(false, true)) return
         player.stop()
         scope.launch {
             try {
@@ -522,13 +532,21 @@ class ChatController(private val context: Context) {
         }
         stopRequested = false
         try {
-            val all = store.all()
+            val inApp = if (_vault.value == null) emptyList() else db.all()
+            val inVault = store.all()
+            countLeft()
+            val move = _leftNotes.value
+            val all = if (inApp.isEmpty()) inVault else Consolidation.together(inVault, inApp, similar)
             val notes = Consolidation.eligible(all).take(Consolidation.MOST_NOTES)
             say("Comparing ${notes.size} notes\u2026", save = false)
             val sets = Consolidation.candidates(notes, similar) { !stopRequested }.take(Consolidation.MOST_SETS)
             if (stopRequested) throw CancellationException("Stopped")
             val linked = store.linked()
-            val stays = { note: Note -> Consolidation.mustStay(note, linked, _instructions.value) }
+            val titles = inVault.map { it.title.lowercase() }.toSet()
+            // Links and instructions mean the note in the vault, if both places have one with that title.
+            val stays = { note: Note ->
+                !(note.id < 0 && note.title.lowercase() in titles) && Consolidation.mustStay(note, linked, _instructions.value)
+            }
             val groups = mutableListOf<Consolidation.Group>()
             gemma.reset()
             if (sets.isNotEmpty()) say("Checking set 1 of ${sets.size}\u2026", save = false)
@@ -538,9 +556,10 @@ class ChatController(private val context: Context) {
             }
             edit(reply.id) { m ->
                 m.copy(
-                    text = Consolidation.summary(notes.size, groups, vault = _vault.value != null) +
+                    text = Consolidation.summary(notes.size, groups, vault = _vault.value != null, move = move) +
                         if (sets.size == Consolidation.MOST_SETS) " There may be more. You can ask again afterwards." else "",
-                    cards = if (groups.isEmpty()) emptyList() else listOf(Card.Plan(UUID.randomUUID().toString(), groups.map(Consolidation::planned))),
+                    cards = if (groups.isEmpty() && move == 0) emptyList()
+                    else listOf(Card.Plan(UUID.randomUUID().toString(), groups.map(Consolidation::planned), move = move)),
                 )
             }
         } catch (e: CancellationException) {
@@ -561,35 +580,42 @@ class ChatController(private val context: Context) {
         val chosen = card.groups.filter { it.chosen }
         when {
             card.status != ProposalStatus.PENDING -> card
-            !confirmed || chosen.isEmpty() -> card.copy(status = ProposalStatus.DECLINED, outcome = "Nothing was changed.")
+            !confirmed || chosen.isEmpty() && card.move == 0 -> card.copy(status = ProposalStatus.DECLINED, outcome = "Nothing was changed.")
             else -> {
-                val undo = UndoFile(context, card.id)
-                val done = chosen.filter { group ->
+                val waiting = if (card.move == 0) 0 else _leftNotes.value
+                val local = if (card.move == 0) emptyMap() else db.all().map { it.copy(id = -it.id) }.associateBy { it.id }
+                val seen = chosen.flatMap { it.merge + it.keep }.distinct().associateWith { local[it] ?: store.get(it) }
+                val new = if (card.move == 0) emptyMap() else moveToVault()
+                val moved = waiting - if (card.move == 0) 0 else _leftNotes.value
+                val results = chosen.map { group ->
                     try {
-                        Consolidation.apply(group, store, undo::add) != null
+                        Consolidation.moved(group, seen::get, new, store)?.let { Consolidation.apply(it, store) }
                     } catch (e: Exception) {
                         Log.e(TAG, "A set of notes was not joined", e)
-                        false
+                        null
                     }
                 }
+                val done = chosen.filterIndexed { i, _ -> results[i] != null }
                 if (done.isNotEmpty()) synchronized(events) {
                     events += "The user had notes joined: " + done.joinToString("; ") { "${it.mergeTitles.joinToString(", ")} into ${it.title}" }.take(500)
                 }
                 val left = chosen.size - done.size
                 card.copy(
                     groups = chosen,
-                    status = if (done.isEmpty()) ProposalStatus.OUTDATED else ProposalStatus.APPLIED,
-                    outcome = "Joined ${done.sumOf { it.merge.size + 1 }} notes into ${done.size}." +
+                    status = if (done.isEmpty() && moved == 0) ProposalStatus.OUTDATED else ProposalStatus.APPLIED,
+                    outcome = (if (card.move > 0) "Moved $moved ${if (moved == 1) "note" else "notes"} to the vault. " else "") +
+                        (if (waiting > moved) "${waiting - moved} could not be moved and stayed in the app. " else "") +
+                        (if (chosen.isEmpty()) "" else "Joined ${done.sumOf { it.merge.size + 1 }} notes into ${done.size}.") +
                         if (left > 0) " $left ${if (left == 1) "set was" else "sets were"} left alone, because a note changed in the meantime." else "",
-                    canUndo = done.isNotEmpty(),
+                    before = results.filterNotNull(),
                 )
             }
         }
     }
 
     fun undoPlan(messageId: Long, cardId: String) = answerCard<Card.Plan>(messageId, cardId) { card ->
-        if (!card.canUndo) return@answerCard card
-        val undone = UndoFile(context, card.id).read().map { before ->
+        if (card.before.isEmpty()) return@answerCard card
+        val undone = card.before.map { before ->
             try {
                 Consolidation.undo(before, store)
             } catch (e: Exception) {
@@ -599,9 +625,9 @@ class ChatController(private val context: Context) {
         }
         val left = undone.count { !it }
         card.copy(
-            canUndo = false,
-            outcome = if (left == 0) "Undone. All notes are as they were."
-            else "Undone, except for $left ${if (left == 1) "note that was" else "notes that were"} edited since.",
+            before = emptyList(),
+            outcome = if (left == 0) "Undone. All notes are as they were${if (card.move > 0) ", now all in the vault" else ""}."
+            else "Undone, except for $left ${if (left == 1) "set" else "sets"}, because a note was edited or the trash was emptied.",
         )
     }
 
@@ -795,25 +821,79 @@ class ChatController(private val context: Context) {
     fun clearChat() = startOver {}
 
     /** Switches to the vault at [path], or back to the notes in this app. The chat refers to the old notes, so it is cleared. */
-    fun useVault(path: String?) = startOver {
+    fun useVault(path: String) = startOver {
         settings.edit().putString(VAULT, path).commit()
         db.forgetFiles()
         _vault.value = path
         store = openStore()
+        countLeft()
         recordings = openRecordings()
         refreshNotes()
+    }
+
+    /** Sound files in the app that none of the [notes] left in the app has a link to. */
+    private fun leftRecordings(notes: List<Note>): List<File> =
+        File(context.filesDir, "recordings").listFiles { f -> f.isFile && f.name.startsWith("Voice ") }.orEmpty()
+            .filter { sound -> notes.none { sound.name in it.body } }.sortedBy { it.name }
+
+    private fun countLeft() {
+        val notes = db.all()
+        _leftNotes.value = if (_vault.value == null) 0 else notes.size + leftRecordings(notes).size
+    }
+
+    /** The user's tap on "Move to vault". */
+    fun moveLeftNotes() {
+        if (_vault.value == null || !checkVault() || !_busy.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                moveToVault()
+            } finally {
+                refreshNotes()
+                _busy.value = false
+            }
+        }
+    }
+
+    /**
+     * Moves what was kept in the app before a vault was chosen to that vault. Call only after the user agreed.
+     * Each item leaves the app only once it is there. Returns the new numbers, by the negative of the old ones.
+     */
+    private fun moveToVault(): Map<Long, Long> {
+        val new = HashMap<Long, Long>()
+        try {
+            for (note in db.all().reversed()) {
+                val sounds = Recordings.names(note.body).distinct().map { File(context.filesDir, "recordings/$it") }.filter { it.isFile }
+                val body = sounds.fold(note.body) { text, sound -> text.replace("![[${sound.name}]]", recordings.copy(sound)) }
+                val moved = if (note.title.equals(VOICE_NOTES, ignoreCase = true)) addToVoiceNotes(body) else store.create(note.title, body)
+                if (!moved.body.endsWith(body.replace("\r\n", "\n").removeSuffix("\n"))) throw IOException("A note was not copied in full")
+                db.deleteIfUnchanged(note)
+                new[-note.id] = moved.id
+                val waiting = db.all()
+                sounds.filter { sound -> waiting.none { sound.name in it.body } }.forEach { it.delete() }
+            }
+            for (sound in leftRecordings(emptyList())) {
+                addToVoiceNotes(recordings.copy(sound))
+                sound.delete()
+            }
+        } catch (e: IOException) {
+            Log.e(TAG, "Not everything was moved", e)
+        }
+        countLeft()
+        return new
     }
 
     suspend fun findVaults(): List<String> = withContext(Dispatchers.IO) {
         VaultNotes.find(Environment.getExternalStorageDirectory()).map { it.path }
     }
 
+    private fun canOpenVault() = _vault.value.let { it == null || File(it).list() != null }
+
+    private fun checkVault() = canOpenVault().also { _vaultOpen.value = it }
+
     private fun openStore(): EditableNotes =
         WithInstructions(_vault.value?.let { VaultNotes(File(it), db) } ?: db, instructionStore)
 
-    private fun openRecordings(): Recordings = _vault.value?.let(::File)
-        ?.let { Recordings(File(it, "Recordings"), vault = it, trash = File(it, ".trash")) }
-        ?: Recordings(File(context.filesDir, "recordings"))
+    private fun openRecordings(): Recordings = _vault.value?.let { Recordings.inVault(File(it)) } ?: Recordings.inApp(context.filesDir)
 
     /** Adds [rule] below the instructions, which stay as they are. Returns false if there is no room for it. */
     fun addInstruction(rule: String): Boolean = synchronized(instructionStore) {
@@ -847,7 +927,6 @@ class ChatController(private val context: Context) {
                 synchronized(events) { events.clear() }
                 // Unanswered questions about recordings go away with the chat, so those recordings are kept.
                 _messages.value.flatMap { it.cards }.filterIsInstance<Card.Recording>().forEach { settle(it, delete = false) }
-                UndoFile.clear(context)
                 synchronized(_messages) {
                     db.clearMessages()
                     _messages.value = emptyList()
@@ -876,6 +955,7 @@ class ChatController(private val context: Context) {
     }
 
     private fun refreshNotes() {
+        checkVault()
         _notes.value = try {
             store.all()
         } catch (e: IOException) {

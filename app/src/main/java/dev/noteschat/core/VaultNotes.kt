@@ -69,25 +69,42 @@ class VaultNotes(private val root: File, private val ids: PathIds) : EditableNot
     }
 
     /** Moves the file to the vault's .trash folder, which is also what Obsidian can do. */
+    override fun deleteIfUnchanged(expected: Note): Boolean = toTrash(expected) != null
+
     @Synchronized
-    override fun deleteIfUnchanged(expected: Note): Boolean {
-        val path = ids.pathOf(expected.id) ?: return false
-        val read = load(path, fresh = true) ?: return false
-        if (read.note.title != expected.title || read.note.body != expected.body) return false
-        val trash = File(root, ".trash").apply { mkdirs() }
+    override fun toTrash(expected: Note): String? {
+        val path = unchanged(expected) ?: return null
+        val target = free(trash.apply { mkdirs() }, expected.title)
         cache.remove(path)
-        return File(root, path).renameTo(free(trash, expected.title))
+        return if (File(root, path).renameTo(target)) target.name else null
     }
 
-    /** The copy in the .trash folder stays. */
     @Synchronized
-    override fun restore(note: Note): Boolean {
-        val path = ids.pathOf(note.id) ?: return false
+    override fun copyToTrash(expected: Note): String? {
+        val path = unchanged(expected) ?: return null
+        val target = free(trash.apply { mkdirs() }, expected.title)
+        File(root, path).copyTo(target)
+        return target.name
+    }
+
+    override fun inTrash(name: String): Boolean = File(trash, name).isFile
+
+    @Synchronized
+    override fun takeBack(id: Long, name: String, replace: Boolean): Boolean {
+        val path = ids.pathOf(id) ?: return false
         val file = File(root, path)
-        if (file.exists()) return false
+        if (!inTrash(name) || file.exists() && !replace) return false
         file.parentFile?.mkdirs()
-        write(file, note.body + "\n")
-        return true
+        cache.remove(path)
+        return File(trash, name).renameTo(file)
+    }
+
+    private val trash get() = File(root, ".trash")
+
+    private fun unchanged(expected: Note): String? {
+        val path = ids.pathOf(expected.id) ?: return null
+        val note = load(path, fresh = true)?.note ?: return null
+        return path.takeIf { note.title == expected.title && note.body == expected.body }
     }
 
     /** Also looks into canvases, which refer to notes by file name. */

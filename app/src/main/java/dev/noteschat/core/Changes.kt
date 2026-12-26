@@ -72,13 +72,18 @@ sealed interface Card {
         val status: ProposalStatus = ProposalStatus.PENDING,
     ) : Card
 
-    /** A suggestion to join notes. Nothing happens until the user confirms it, for the chosen [groups] only. */
+    /**
+     * A suggestion to join notes. Nothing happens until the user confirms it, for the chosen [groups] only.
+     * [move] is the number of notes that were kept in the app and go to the vault first. In [groups], such notes
+     * have the negative of their number.
+     */
     data class Plan(
         override val id: String,
         val groups: List<PlannedGroup>,
         val status: ProposalStatus = ProposalStatus.PENDING,
         val outcome: String = "",
-        val canUndo: Boolean = false,
+        val before: List<Consolidation.Before> = emptyList(),
+        val move: Int = 0,
     ) : Card
 
     /** Text that was not added, because note [noteId] has it already. The user can add it again. */

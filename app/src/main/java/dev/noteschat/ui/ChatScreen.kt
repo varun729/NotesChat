@@ -81,6 +81,7 @@ fun ChatScreen(
     val similar by controller.meaningState.collectAsState()
     var menu by remember { mutableStateOf(false) }
     var askClear by remember { mutableStateOf(false) }
+    val vaultOpen by controller.vaultOpen.collectAsState()
     var showVault by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -123,7 +124,7 @@ fun ChatScreen(
                                 menu = false
                                 controller.consolidate()
                             },
-                            enabled = model is ModelState.Ready && !busy,
+                            enabled = model is ModelState.Ready && vaultOpen && !busy,
                         )
                         DropdownMenuItem(
                             text = { Text("Obsidian vault") },
@@ -147,12 +148,14 @@ fun ChatScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-            when (val state = model) {
+            when (val state = model.takeIf { vaultOpen }) {
+                null -> VaultLost(controller, Modifier.weight(1f).fillMaxWidth())
                 is ModelState.Missing, is ModelState.Downloading ->
                     Setup(state, controller, Modifier.weight(1f).fillMaxWidth())
                 else -> {
                     Messages(messages, busy, controller, onOpenNote, Modifier.weight(1f).fillMaxWidth())
                     ModelLine(state, onRetry = controller::onForeground)
+                    LeftNotesLine(controller, busy)
                     if (state is ModelState.Ready) MeaningLine(controller)
                     Composer(state is ModelState.Ready, busy, controller)
                 }
@@ -236,6 +239,21 @@ private fun ModelLine(state: ModelState, onRetry: () -> Unit) {
             TextButton(onClick = onRetry) { Text("Try again") }
         }
         else -> Unit
+    }
+}
+
+/** After a vault is chosen, offers to move the notes that were kept in the app until then. */
+@Composable
+private fun LeftNotesLine(controller: ChatController, busy: Boolean) {
+    val count by controller.leftNotes.collectAsState()
+    if (count == 0) return
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (count == 1) "1 note is still in the app, not in your vault." else "$count notes are still in the app, not in your vault.",
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        TextButton(onClick = controller::moveLeftNotes, enabled = !busy) { Text("Move to vault") }
     }
 }
 
@@ -471,7 +489,14 @@ private fun PlanCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val pending = card.status == ProposalStatus.PENDING
-    CardFrame(colors.primary, if (pending) "Plan: join these notes" else "Join notes") {
+    CardFrame(colors.primary, when {
+        card.groups.isEmpty() -> "Move notes to the vault"
+        pending -> "Plan: join these notes"
+        else -> "Join notes"
+    }) {
+        if (card.move > 0 && pending) Text(
+            if (card.move == 1) "First, 1 note moves from the app to the vault." else "First, ${card.move} notes move from the app to the vault.",
+        )
         card.groups.forEachIndexed { i, group ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (pending) Checkbox(checked = group.chosen, onCheckedChange = { onChoose(i, it) })
@@ -484,12 +509,15 @@ private fun PlanCard(
         if (pending) {
             val count = card.groups.count { it.chosen }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onConfirm, enabled = count > 0) { Text(if (count == card.groups.size) "Join all" else "Join $count of ${card.groups.size}") }
+                Button(onClick = onConfirm, enabled = count > 0 || card.move > 0) {
+                    val join = if (count == card.groups.size) "Join all" else "Join $count of ${card.groups.size}"
+                    Text(if (card.move == 0) join else if (count == 0) "Move" else "Move and ${join.lowercase()}")
+                }
                 OutlinedButton(onClick = onCancel) { Text("Cancel") }
             }
         } else {
             Outcome(card.outcome)
-            if (card.canUndo) TextButton(onClick = onUndo, contentPadding = PaddingValues(0.dp)) { Text("Undo") }
+            if (card.before.isNotEmpty()) TextButton(onClick = onUndo, contentPadding = PaddingValues(0.dp)) { Text("Undo") }
         }
     }
 }

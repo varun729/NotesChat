@@ -31,7 +31,13 @@ class WithInstructions(private val notes: EditableNotes, private val store: Inst
     override fun deleteIfUnchanged(expected: Note): Boolean =
         if (expected.id != ID) notes.deleteIfUnchanged(expected) else replaceIfUnchanged(expected, TITLE, "")
 
-    override fun restore(note: Note): Boolean = notes.restore(note)
+    override fun toTrash(expected: Note): String? = if (expected.id == ID) null else notes.toTrash(expected)
+
+    override fun copyToTrash(expected: Note): String? = if (expected.id == ID) null else notes.copyToTrash(expected)
+
+    override fun inTrash(name: String): Boolean = notes.inTrash(name)
+
+    override fun takeBack(id: Long, name: String, replace: Boolean): Boolean = id != ID && notes.takeBack(id, name, replace)
 
     override fun linked(): Set<String> = notes.linked()
 

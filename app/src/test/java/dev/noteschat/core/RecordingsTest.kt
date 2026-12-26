@@ -17,7 +17,7 @@ class RecordingsTest {
     private fun sound(text: String = "sound") = File(temp.newFolder(), name).apply { writeText(text) }
 
     @Test fun `a recording is saved under its own name and never replaces another`() {
-        val recordings = Recordings(File(temp.root, "r"))
+        val recordings = Recordings.inApp(temp.newFolder())
         assertEquals("![[Voice 2026-12-25 200612.wav]]", recordings.save(sound("one")))
         val second = recordings.save(sound("two"))
         assertEquals(listOf("Voice 2026-12-25 200612 2.wav"), Recordings.names(second))
@@ -29,7 +29,7 @@ class RecordingsTest {
 
     @Test fun `in a vault a moved recording is found, and removing it uses the trash`() {
         val vault = temp.newFolder("vault")
-        val recordings = Recordings(File(vault, "Recordings"), vault, File(vault, ".trash"))
+        val recordings = Recordings.inVault(vault)
         recordings.save(sound())
         val moved = File(vault, "Other/$name").apply { parentFile!!.mkdirs() }
         File(vault, "Recordings/$name").renameTo(moved)

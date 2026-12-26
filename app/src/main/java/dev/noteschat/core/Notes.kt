@@ -29,8 +29,16 @@ interface EditableNotes : AppendOnlyNotes {
     /** Deletes only if the stored note still equals [expected]; returns false otherwise. */
     fun deleteIfUnchanged(expected: Note): Boolean
 
-    /** Puts back a note that was deleted. Returns false if something else has its place now. */
-    fun restore(note: Note): Boolean
+    /** Like [deleteIfUnchanged], but returns the name the file has in the trash, or null if nothing happened. */
+    fun toTrash(expected: Note): String?
+
+    /** Puts a copy into the trash and leaves the note where it is. Null if the note is not as [expected]. */
+    fun copyToTrash(expected: Note): String?
+
+    fun inTrash(name: String): Boolean
+
+    /** Moves a file from the trash to the place of note [id]. An existing file is only replaced if [replace] is set. */
+    fun takeBack(id: Long, name: String, replace: Boolean): Boolean
 
     /** Titles, in lower case, that notes or other files link to. */
     fun linked(): Set<String> = all().flatMapTo(HashSet()) { Consolidation.links(it.body) }

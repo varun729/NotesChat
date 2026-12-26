@@ -8,12 +8,17 @@ import java.time.format.DateTimeFormatter
 /**
  * Sound files that belong to notes. A note holds a link on a line of its own, in the form that Obsidian
  * plays: `![[Voice 2026-12-25 200612.wav]]`. In a vault, a file that the user has moved is still found by
- * its name, and removed files go to [trash].
+ * its name, and removed files go to its .trash folder.
  */
-class Recordings(private val folder: File, private val vault: File? = null, private val trash: File? = null) {
+class Recordings private constructor(private val folder: File, private val vault: File?, private val trash: File?) {
 
     /** Moves [sound] here and returns the link for the note. */
-    fun save(sound: File): String {
+    fun save(sound: File): String = copy(sound).also { sound.delete() }
+
+    /** Copies [sound] here and returns the link for the note. */
+    fun copy(sound: File): String {
+        // Else a vault that was moved away would come back as an empty folder.
+        if (vault?.isDirectory == false) throw IOException("The Obsidian vault can't be opened")
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("The recordings folder could not be created")
         val target = free(folder, sound.name)
         val temporary = File(folder, ".${target.name}.tmp")
@@ -23,7 +28,6 @@ class Recordings(private val folder: File, private val vault: File? = null, priv
         } finally {
             temporary.delete()
         }
-        sound.delete()
         return "![[${target.name}]]"
     }
 
@@ -44,6 +48,11 @@ class Recordings(private val folder: File, private val vault: File? = null, priv
     }
 
     companion object {
+        fun inVault(vault: File) = Recordings(File(vault, "Recordings"), vault, File(vault, ".trash"))
+
+        /** For recordings kept in the app, as long as no vault is chosen. */
+        fun inApp(files: File) = Recordings(File(files, "recordings"), null, null)
+
         const val MAX_SECONDS = 30
         private val time = DateTimeFormatter.ofPattern("yyyy-MM-dd HHmmss")
         private val link = Regex("!\\[\\[(Voice \\d{4}-\\d{2}-\\d{2} \\d{6}(?: \\d+)?\\.wav)]]")

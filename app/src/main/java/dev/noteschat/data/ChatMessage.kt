@@ -2,6 +2,7 @@ package dev.noteschat.data
 
 import dev.noteschat.core.Card
 import dev.noteschat.core.Change
+import dev.noteschat.core.Consolidation
 import dev.noteschat.core.LineRef
 import dev.noteschat.core.PlannedGroup
 import dev.noteschat.core.ProposalStatus
@@ -26,7 +27,10 @@ object CardJson {
         is Card.Added -> JSONObject().put("type", "added").put("id", card.id).put("note", card.noteId)
             .put("title", card.noteTitle).put("text", card.text).put("created", card.createdNote).put("undone", card.undone)
         is Card.Plan -> JSONObject().put("type", "plan").put("id", card.id).put("status", card.status.name)
-            .put("outcome", card.outcome).put("undo", card.canUndo)
+            .put("outcome", card.outcome).put("move", card.move).put("before", JSONArray(card.before.map { b ->
+                JSONObject().put("keep", b.keep).put("copy", b.copy).put("mark", b.mark)
+                    .put("merged", JSONObject(b.merged.mapKeys { it.key.toString() }))
+            }))
             .put("groups", JSONArray(card.groups.map { g ->
                 JSONObject().put("keep", g.keep).put("title", g.title).put("merge", JSONArray(g.merge))
                     .put("titles", JSONArray(g.mergeTitles)).put("mark", g.mark).put("chosen", g.chosen)
@@ -70,7 +74,14 @@ object CardJson {
                         (0 until titles.length()).map(titles::getString), g.getInt("mark"), g.getBoolean("chosen"),
                     )
                 },
-                ProposalStatus.valueOf(o.getString("status")), o.getString("outcome"), o.getBoolean("undo"),
+                ProposalStatus.valueOf(o.getString("status")), o.getString("outcome"), (o.optJSONArray("before") ?: JSONArray()).let { all ->
+                    (0 until all.length()).map { i ->
+                        val b = all.getJSONObject(i)
+                        val merged = b.getJSONObject("merged")
+                        Consolidation.Before(b.getLong("keep"), b.getString("copy"), b.getInt("mark"), merged.keys().asSequence().associate { it.toLong() to merged.getString(it) })
+                    }
+                },
+                o.optInt("move"),
             )
         }
         if (o.getString("type") == "recording") {

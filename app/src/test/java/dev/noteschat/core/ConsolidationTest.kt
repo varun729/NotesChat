@@ -15,7 +15,6 @@ class ConsolidationTest {
     @get:Rule val folder = TemporaryFolder()
     private lateinit var root: File
     private lateinit var notes: VaultNotes
-    private val before = mutableListOf<Consolidation.Before>()
 
     /** Everything is alike, so only the rules decide. */
     private val alike = object : Meaning {
@@ -40,7 +39,7 @@ class ConsolidationTest {
     @Test fun `joining keeps every word, and the old files go to the trash`() {
         file("Dentist.md", "Friday 4 pm\nBring reports\n")
         file("Tooth.md", "Ask about fees\nBring reports\n\n![[Voice 2026-12-26 101500.wav]]\n")
-        assertNotNull(Consolidation.apply(plan("Dentist", "Tooth"), notes, before::add))
+        assertNotNull(Consolidation.apply(plan("Dentist", "Tooth"), notes))
         assertEquals(mapOf("Dentist.md" to "Friday 4 pm\nBring reports\n\n## Tooth\n\nAsk about fees\n\n![[Voice 2026-12-26 101500.wav]]\n"), files())
         assertEquals("Ask about fees\nBring reports\n\n![[Voice 2026-12-26 101500.wav]]\n", File(root, ".trash/Tooth.md").readText())
     }
@@ -50,21 +49,33 @@ class ConsolidationTest {
         file("Health/Tooth.md", "Ask about fees\n")
         file("Health/Gum.md", "Floss\n")
         val start = files()
-        Consolidation.apply(plan("Dentist", "Tooth", "Gum"), notes, before::add)
+        val before = Consolidation.apply(plan("Dentist", "Tooth", "Gum"), notes)!!
         assertEquals(1, files().size)
-        assertTrue(Consolidation.undo(before.single(), notes))
+        assertTrue(Consolidation.undo(before, notes))
         assertEquals(start, files())
-        assertFalse(Consolidation.undo(before.single(), notes))
+        assertFalse(Consolidation.undo(before, notes))
         assertEquals(start, files())
+    }
+
+    @Test fun `undo changes nothing once the trash was emptied`() {
+        file("Dentist.md", "Friday 4 pm\n")
+        file("Tooth.md", "Ask about fees\n")
+        file("Gum.md", "Floss\n")
+        val before = Consolidation.apply(plan("Dentist", "Tooth", "Gum"), notes)!!
+        File(root, ".trash/Gum.md").delete()
+        val joined = files()
+        assertFalse(Consolidation.undo(before, notes))
+        assertEquals(joined, files())
+        assertTrue(File(root, ".trash/Tooth.md").isFile)
     }
 
     @Test fun `undo leaves a note alone that was edited since`() {
         file("Dentist.md", "Friday 4 pm\n")
         file("Tooth.md", "Ask about fees\n")
-        Consolidation.apply(plan("Dentist", "Tooth"), notes, before::add)
+        val before = Consolidation.apply(plan("Dentist", "Tooth"), notes)!!
         File(root, "Dentist.md").appendText("New line\n")
         val edited = files()
-        assertFalse(Consolidation.undo(before.single(), notes))
+        assertFalse(Consolidation.undo(before, notes))
         assertEquals(edited, files())
     }
 
@@ -74,9 +85,8 @@ class ConsolidationTest {
         val plan = plan("Dentist", "Tooth")
         File(root, "Tooth.md").appendText("More\n")
         val now = files()
-        assertNull(Consolidation.apply(plan, notes, before::add))
+        assertNull(Consolidation.apply(plan, notes))
         assertEquals(now, files())
-        assertTrue(before.isEmpty())
     }
 
     @Test fun `notes that others depend on are never merged away`() {

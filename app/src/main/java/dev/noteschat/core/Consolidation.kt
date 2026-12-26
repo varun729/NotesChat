@@ -79,10 +79,25 @@ object Consolidation {
         Regex("\\d+").findAll(answer.lines().lastOrNull { it.contains("together", ignoreCase = true) }.orEmpty())
             .mapNotNull { set.getOrNull(it.value.toInt() - 1) }.distinct().toList().takeIf { it.size > 1 }.orEmpty()
 
-    /** Chooses the note that stays: one that must, or else the longest. Null if fewer than two can be joined. */
+    /**
+     * The notes of a vault together with those still in the app, which get negative numbers. Each of the latter is
+     * looked at with the folder of the vault note it is closest to.
+     */
+    fun together(vault: List<Note>, inApp: List<Note>, meaning: Meaning): List<Note> {
+        val others = eligible(vault)
+        val gists = others.map(::gist)
+        return inApp.map { note ->
+            val near = if (others.isEmpty()) DoubleArray(0) else meaning.scores(gist(note), gists)
+            val home = others.firstOrNull { sameTitle(it, note) }
+                ?: near.indices.maxByOrNull { near[it] }?.takeIf { near[it] >= NEAR }?.let(others::get)
+            note.copy(id = -note.id, folder = home?.folder.orEmpty())
+        } + vault
+    }
+
+    /** Chooses the note that stays: one that must, or else the longest, in the vault if any is there. Null if fewer than two can be joined. */
     fun group(chosen: List<Note>, stays: (Note) -> Boolean): Group? {
         val fixed = chosen.filter(stays)
-        val keep = fixed.maxByOrNull { it.body.length } ?: chosen.maxByOrNull { it.body.length } ?: return null
+        val keep = fixed.maxByOrNull { it.body.length } ?: chosen.maxWithOrNull(compareBy({ it.id > 0 }, { it.body.length })) ?: return null
         val merge = (chosen - fixed.toSet() - keep).sortedBy { it.updatedAt }
         return if (merge.isEmpty()) null else Group(keep, merge)
     }
@@ -127,38 +142,59 @@ object Consolidation {
     )
 
     /** What the user reads before deciding. */
-    fun summary(looked: Int, groups: List<Group>, vault: Boolean): String {
-        if (groups.isEmpty()) return "I looked at $looked notes and found none that clearly belong together. Nothing was changed."
+    fun summary(looked: Int, groups: List<Group>, vault: Boolean, move: Int = 0): String {
+        val moving = when (move) {
+            0 -> ""
+            1 -> "1 note is still in the app and would move to the vault. "
+            else -> "$move notes are still in the app and would move to the vault. "
+        }
+        if (groups.isEmpty()) return "I looked at $looked notes and found none that clearly belong together. " +
+            if (move == 0) "Nothing was changed." else moving + "Nothing has changed yet."
         val gone = groups.sumOf { it.merge.size }
         val repeats = groups.sumOf { join(it).repeats }
-        return "I looked at $looked notes. ${gone + groups.size} of them could become ${groups.size}. " +
+        return "I looked at $looked notes. $moving${gone + groups.size} ${if (move > 0) "notes" else "of them"} could become ${groups.size}. " +
             "Each note below takes in the others, under a heading with their old title. " +
             "The text stays word for word" + (if (repeats > 0) ", except for $repeats exact ${if (repeats == 1) "repeat" else "repeats"}" else "") + ". " +
             (if (vault) "The files that are no longer needed move to the vault's .trash folder. " else "") +
             "Nothing has changed yet."
     }
 
-    /** The state before a group was joined, so that it can be undone. */
-    data class Before(val keep: Note, val joined: String, val merged: List<Note>)
+    /**
+     * What undoing a joined group takes: the names in the trash of the kept note as it was ([copy]) and of the
+     * notes it took in ([merged], by note), and a [mark] of the joined note to see whether it was edited since.
+     */
+    data class Before(val keep: Long, val copy: String, val mark: Int, val merged: Map<Long, String>)
 
-    /** Joins one group. Null if any of its notes changed after the plan, and then nothing is touched. */
-    fun apply(planned: PlannedGroup, notes: EditableNotes, remember: (Before) -> Unit): Before? {
+    /** The same group after its notes from the app moved to the vault. Null if one changed after the plan or did not move. */
+    fun moved(planned: PlannedGroup, before: (Long) -> Note?, new: Map<Long, Long>, notes: EditableNotes): PlannedGroup? {
+        val old = (listOf(planned.keep) + planned.merge).map { before(it) ?: return null }
+        if (mark(old) != planned.mark) return null
+        val now = old.map { note ->
+            if (note.id < 0) notes.get(new[note.id] ?: return null) ?: return null
+            else notes.get(note.id)?.takeIf { it.title == note.title && it.body == note.body } ?: return null
+        }
+        return planned.copy(keep = now.first().id, merge = now.drop(1).map { it.id }, mark = mark(now))
+    }
+
+    /** Joins one group. Null if any of its notes changed after the plan, and then no note is touched. */
+    fun apply(planned: PlannedGroup, notes: EditableNotes): Before? {
         val keep = notes.get(planned.keep) ?: return null
         val merge = planned.merge.map { notes.get(it) ?: return null }
         if (mark(listOf(keep) + merge) != planned.mark) return null
-        val before = Before(keep, join(Group(keep, merge)).body, merge)
-        remember(before)
-        if (!notes.replaceIfUnchanged(keep, keep.title, before.joined)) return null
+        val joined = join(Group(keep, merge.zip(planned.mergeTitles) { note, title -> note.copy(title = title) })).body
+        val copy = notes.copyToTrash(keep) ?: return null
+        if (!notes.replaceIfUnchanged(keep, keep.title, joined)) return null
         // A note that changes at this very moment stays. Its text is then in both places, never in none.
-        merge.forEach(notes::deleteIfUnchanged)
-        return before
+        val gone = merge.mapNotNull { note -> notes.toTrash(note)?.let { note.id to it } }.toMap()
+        return Before(keep.id, copy, mark(listOf(keep.copy(body = joined))), gone)
     }
 
-    /** Puts a joined group back. Returns false, and changes nothing, if the joined note was edited since. */
+    /** Puts a joined group back. Returns false, and changes nothing, if the joined note was edited or the trash emptied. */
     fun undo(before: Before, notes: EditableNotes): Boolean {
-        val now = notes.get(before.keep.id) ?: return false
-        if (now.body != before.joined || now.title != before.keep.title) return false
-        if (before.merged.any { notes.get(it.id) == null && !notes.restore(it) }) return false
-        return notes.replaceIfUnchanged(now, now.title, before.keep.body)
+        val now = notes.get(before.keep) ?: return false
+        if (mark(listOf(now)) != before.mark || !(before.merged.values + before.copy).all(notes::inTrash)) return false
+        if (before.merged.keys.any { notes.get(it) != null }) return false
+        return before.merged.all { (id, name) -> notes.takeBack(id, name, replace = false) } &&
+            notes.takeBack(before.keep, before.copy, replace = true)
     }
 }
