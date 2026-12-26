@@ -1,0 +1,19 @@
+NOTE|Shopping list|milk;eggs;bread;coffee
+NOTE|Dentist|Dentist appointment on 29 December at 4 pm with Dr Rao
+NOTE|Plumber|Plumber is coming on 30 December at 10
+NOTE|Electrician contact|Suresh (electrician): 99000 11111
+NOTE|Guest wifi|Guest wifi password is mango-4471
+NOTE|Todo tasks|book the gas cylinder;call the bank about the home loan
+T|save||sugar and tea bags|add~Shopping list~sugar,tea
+T|save||need to renew the car insurance before 15 January|add~*~insurance
+T|save||LONG|long
+T|question||wifi password kya hai?|ans~4471
+T|question||what do I have coming up this week?|ans~29,30
+T|change||Dentist moved to 5:30|rep~4 pm~5:30
+T|change||gas cylinder book ho gaya|del~gas
+T|change||rename the Todo tasks note to Home tasks|ren~Todo~Home
+T|delete||remove eggs from the list|del~eggs
+T|delete||Guest wifi wala note delete kar do|delnote~Guest wifi
+T|rule||whenever I mention a book, put it in Reading list|rule~book
+T|chat||good morning|chat
+T|several||bread hata do aur butter add karo|del~bread & add~Shopping list~butter OR rep~bread~butter

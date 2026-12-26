@@ -25,6 +25,7 @@ import dev.noteschat.core.describe
 import dev.noteschat.data.ChatMessage
 import dev.noteschat.data.NotesDb
 import dev.noteschat.llm.GemmaEngine
+import dev.noteschat.llm.LocalModel
 import dev.noteschat.llm.MeaningEngine
 import dev.noteschat.llm.ModelFile
 import dev.noteschat.llm.VectorStore
@@ -102,7 +103,7 @@ class ChatController(private val context: Context) {
     val leftNotes: StateFlow<Int> = _leftNotes.asStateFlow()
     @Volatile private var store: EditableNotes = openStore()
     @Volatile private var recordings: Recordings = openRecordings()
-    private val modelFile = ModelFile.gemma(context)
+    private val modelFile = ModelFile.of(LocalModel.GEMMA, context)
     private val meaningFile = ModelFile.meaning(context)
     val modelSize get() = modelFile.size
     val meaningSize get() = meaningFile.size
@@ -331,7 +332,7 @@ class ChatController(private val context: Context) {
             if (engine != null) return
             _model.value = ModelState.Loading
             _model.value = try {
-                engine = GemmaEngine.load(modelFile.file.path, _instructions.value)
+                engine = GemmaEngine.load(LocalModel.GEMMA, modelFile.file.path, _instructions.value)
                 ModelState.Ready
             } catch (e: Throwable) { // Includes a missing native library.
                 Log.e(TAG, "Model did not load", e)
@@ -648,7 +649,7 @@ class ChatController(private val context: Context) {
                 currentInstructions = _instructions.value,
             )
             _kind.value = null
-            Agent(gemma, store, meaning, decider = gemma).run(
+            Agent(gemma, store, meaning, decider = gemma, room = gemma.which.room).run(
                 message = text,
                 now = LocalDateTime.now(),
                 events = heard,

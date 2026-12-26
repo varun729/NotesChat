@@ -25,6 +25,7 @@ import dev.noteschat.core.Decision
 import dev.noteschat.core.ModelReply
 import dev.noteschat.core.Names
 import dev.noteschat.core.Prompt
+import dev.noteschat.core.Room
 import dev.noteschat.core.Speech
 import dev.noteschat.core.ToolRequest
 import dev.noteschat.core.ToolResult
@@ -32,6 +33,28 @@ import dev.noteschat.core.ToolSpecs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.buffer
+
+/** The models that can answer. Each needs its own file, and the user chooses one. */
+enum class LocalModel(
+    val title: String,
+    val room: Room,
+    internal val contextTokens: Int,
+    /** Tokens of chat after which a fresh conversation starts. */
+    internal val rolloverTokens: Int,
+    internal val answerTokens: Int,
+    internal val questionsAtOnce: Int,
+    /** Whether it also writes down speech. */
+    val hears: Boolean,
+    internal val hasDrafter: Boolean,
+) {
+    GEMMA("Gemma 4 E4B", Room.FULL, 4096, 1000, 768, 5, hears = true, hasDrafter = true),
+
+    /**
+     * NVIDIA's further training of Gemma 4 E4B, as published for LiteRT-LM: 2048 tokens of context, no audio
+     * encoder and no drafter. Every message starts afresh, with the last few messages as text.
+     */
+    BOLT("Nemotron 3.5 Bolt E4B", Room.SMALL, 2048, 0, 400, 2, hears = false, hasDrafter = false),
+}
 
 /**
  * Gemma 4 E4B on the Galaxy S23 Ultra's Adreno 740 GPU.
@@ -56,6 +79,7 @@ import kotlinx.coroutines.flow.buffer
 @OptIn(ExperimentalApi::class)
 class GemmaEngine private constructor(
     private val engine: Engine,
+    val which: LocalModel,
     private var base: Conversation?,
     private var instructions: String,
 ) : ChatModel, Decider {
@@ -86,7 +110,7 @@ class GemmaEngine private constructor(
         base?.let { runCatching { it.close() } }
         base = null
         instructions = currentInstructions
-        base = engine.createConversation(conversationConfig(currentInstructions))
+        base = engine.createConversation(conversationConfig(currentInstructions, which))
     }
 
     /** Call before each user message. [recentChat] is used only if a fresh conversation is needed. */
@@ -98,14 +122,14 @@ class GemmaEngine private constructor(
         prepare(currentInstructions)
         val start = checkNotNull(base)
         val current = conversation
-        if (current != null && current.getTokenCount() > start.getTokenCount() + ROLLOVER_TOKENS) reset()
+        if (current != null && current.getTokenCount() > start.getTokenCount() + which.rolloverTokens) reset()
         if (conversation == null) {
             recap = recentChat
             conversation = try {
                 start.clone()
             } catch (e: LiteRtLmJniException) {
                 Log.w(TAG, "Could not clone, so the system prompt is processed again", e)
-                engine.createConversation(conversationConfig(instructions))
+                engine.createConversation(conversationConfig(instructions, which))
             }
         }
     }
@@ -151,7 +175,7 @@ class GemmaEngine private constructor(
      * A decision is only cut off by [limit]. The runtime's own responseFormat could restrict it to the
      * allowed words, but in 0.21.0 that restriction then stays on for the answer as well.
      */
-    private suspend fun send(message: Message, onText: (String) -> Unit, limit: Int = MAX_OUTPUT_TOKENS): ModelReply {
+    private suspend fun send(message: Message, onText: (String) -> Unit, limit: Int = which.answerTokens): ModelReply {
         if (stopped) throw CancellationException("Stopped")
         val current = checkNotNull(conversation) { "beginTurn was not called" }
         val text = StringBuilder()
@@ -177,7 +201,7 @@ class GemmaEngine private constructor(
                 }
             }
         turnSeconds = secondsSinceStart()
-        if (finish == "max_tokens" && limit == MAX_OUTPUT_TOKENS) throw IllegalStateException("That was too much for one message. Try a smaller step.")
+        if (finish == "max_tokens" && limit == which.answerTokens) throw IllegalStateException("That was too much for one message. Try a smaller step.")
         return ModelReply(text.toString(), calls)
     }
 
@@ -208,7 +232,7 @@ class GemmaEngine private constructor(
     suspend fun ask(questions: List<String>, onAnswer: (Int, String) -> Unit) {
         stopped = false
         // The runtime does not give back all memory of a conversation, so several questions share one.
-        questions.withIndex().chunked(QUESTIONS_AT_ONCE).forEach { some ->
+        questions.withIndex().chunked(which.questionsAtOnce).forEach { some ->
             engine.createConversation(
                 ConversationConfig(
                     samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
@@ -253,17 +277,13 @@ class GemmaEngine private constructor(
 
     companion object {
         private const val TAG = "GemmaEngine"
-        private const val CONTEXT_TOKENS = 4096
-        private const val ROLLOVER_TOKENS = 1000
-        private const val MAX_OUTPUT_TOKENS = 768
         private const val MAX_SPEECH_TOKENS = 500
         private const val DECISION_TOKENS = 12
-        private const val QUESTIONS_AT_ONCE = 5
         private const val MAX_ANSWER_TOKENS = 200
 
-        private fun conversationConfig(instructions: String) = ConversationConfig(
-            systemInstruction = Contents.of(Prompt.system(instructions)),
-            tools = ToolSpecs.all.map { tool(Declared(it)) },
+        private fun conversationConfig(instructions: String, which: LocalModel) = ConversationConfig(
+            systemInstruction = Contents.of(Prompt.system(instructions, which.room)),
+            tools = (if (which.room == Room.SMALL) ToolSpecs.short else ToolSpecs.all).map { tool(Declared(it)) },
             automaticToolCalling = false,
             samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.2),
             thinkingConfig = ThinkingConfig(enableThinking = false),
@@ -271,21 +291,21 @@ class GemmaEngine private constructor(
         )
 
         /** Takes several seconds, and longer the first time, when the GPU programs are compiled. */
-        fun load(modelPath: String, instructions: String): GemmaEngine {
+        fun load(which: LocalModel, modelPath: String, instructions: String): GemmaEngine {
             val engine = Engine(
                 EngineConfig(
                     modelPath = modelPath,
                     backend = Backend.GPU(),
-                    audioBackend = Backend.CPU(),
-                    maxNumTokens = CONTEXT_TOKENS,
-                    speculativeDecodingConfig = SpeculativeDecodingConfig(SpeculativeDecodingMode.ADAPTIVE),
+                    audioBackend = if (which.hears) Backend.CPU() else null,
+                    maxNumTokens = which.contextTokens,
+                    speculativeDecodingConfig = if (which.hasDrafter) SpeculativeDecodingConfig(SpeculativeDecodingMode.ADAPTIVE) else null,
                 ),
             )
             try {
                 engine.initialize()
                 ExperimentalFlags.enableConversationConstrainedDecoding = true
-                val base = engine.createConversation(conversationConfig(instructions))
-                return GemmaEngine(engine, base, instructions)
+                val base = engine.createConversation(conversationConfig(instructions, which))
+                return GemmaEngine(engine, which, base, instructions)
             } catch (e: Throwable) {
                 if (engine.isInitialized()) runCatching { engine.close() }
                 throw e

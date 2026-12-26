@@ -103,7 +103,15 @@ class ModelFile private constructor(
     }
 
     companion object {
-        fun gemma(context: Context) = ModelFile(
+        fun of(model: LocalModel, context: Context) = when (model) {
+            LocalModel.GEMMA -> gemma(context)
+            LocalModel.BOLT -> ModelFile(
+                context, "Nemotron 3.5 Bolt E4B", "NVIDIA-Nemotron-3.5-Bolt-E4B/resolve/777178cf4358fa0f687ef091d57cd9f7b76d9d60",
+                "NVIDIA-Nemotron-3.5-Bolt-E4B_int4.litertlm", 4_404_805_632L, "bolt", "bolt",
+            )
+        }
+
+        private fun gemma(context: Context) = ModelFile(
             context, "Gemma 4 E4B", "gemma-4-E4B-it-litert-lm/resolve/28299f30ee4d43294517a4ac93abd6163412f07f",
             "gemma-4-E4B-it.litertlm", 3_659_530_240L, "model", "download",
         )

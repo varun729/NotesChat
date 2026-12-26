@@ -1,0 +1,63 @@
+NOTE|Groceries|rice;onions;shampoo
+NOTE|Car service|Booked for 12 January at Hebbal;Ask about the brake noise
+NOTE|Piano class|Every Saturday at 11 with Ms Dsouza;Fees 2500 a month
+NOTE|Maid|Lakshmi comes at 8 am;Holiday on 14 January
+NOTE|Gate code|Society gate code is 4410
+NOTE|Office|Review the cache paper by 5 January;Book the lab for gem5 runs
+NOTE|Goa trip|Flight on 20 February at 7:40 am;Hotel Sea Breeze, booking GB-118
+NOTE|Movies to watch|Masaan;Interstellar
+NOTE|Flat handover|Room 1, item 1: door handle loose;Room 1, item 2: paint patch near the window;Room 1, item 3: switch plate missing;Room 1, item 4: tile chipped by the wall;Room 1, item 5: tap drips slowly;Room 1, item 6: light works;Room 1, item 7: cupboard hinge squeaks;Room 1, item 8: fan makes noise at speed 5;Room 2, item 1: door handle loose;Room 2, item 2: paint patch near the window;Room 2, item 3: switch plate missing;Room 2, item 4: tile chipped by the wall;Room 2, item 5: tap drips slowly;Room 2, item 6: light works;Room 2, item 7: cupboard hinge squeaks;Room 2, item 8: fan makes noise at speed 5;Room 3, item 1: door handle loose;Room 3, item 2: paint patch near the window;Room 3, item 3: switch plate missing;Room 3, item 4: tile chipped by the wall;Room 3, item 5: tap drips slowly;Room 3, item 6: light works;Room 3, item 7: cupboard hinge squeaks;Room 3, item 8: fan makes noise at speed 5;Room 4, item 1: door handle loose;Room 4, item 2: paint patch near the window;Room 4, item 3: switch plate missing;Geyser warranty is until 9 March 2029, card number GW-5531;Room 4, item 5: tap drips slowly;Room 4, item 6: light works;Balcony socket is dead, builder promised to fix it;Room 4, item 8: fan makes noise at speed 5
+T|save||add toothpaste to groceries|add~Groceries~toothpaste
+T|save||atta aur ghee bhi lana hai|add~Groceries~atta,ghee
+T|save||Water the plants on Sunday|add~*~plants
+T|save||The plumber's number is 98860 12345|add~*~98860
+T|save||Car number plate is KA 05 MX 7788|add~*~7788
+T|save||Want to watch Tumbbad sometime|add~Movies to watch~Tumbbad
+T|save||Flight PNR is QX7T2L|add~Goa trip~QX7T2L
+T|save||piano class ke liye naya notebook chahiye|add~*~notebook
+T|save||Idea: measure prefetcher accuracy per page size|add~*~prefetcher
+T|save||Lunch with Anil on Thursday at 1|add~*~Anil
+T|save||rice|dup~rice
+T|save||doodh, dahi, paneer|add~Groceries~doodh,dahi,paneer
+T|save||LONG|long
+T|question||what is the gate code?|ans~4410
+T|question||piano ki fees kitni hai?|ans~2500
+T|question||When is my flight?|ans~20 Feb
+T|question||maid kab chutti par hai?|ans~14
+T|question||What do I need to buy?|ans~rice,onion,shampoo
+T|question||hotel booking number?|ans~GB-118
+T|question||Do I have any insurance details?|ans~\bno\b|\bnot\b|n't|nahi|don.t
+T|question||gaadi ki service kab hai|ans~12
+T|question||who teaches piano?|ans~souza
+T|question||what movies are on my list|ans~Masaan,Interstellar
+T|question||what did I note about the geyser warranty?|ans~2029
+T|question||flat mein kaunsa socket kharab hai?|ans~balcony
+T|change||Car service is now on 15 January|rep~12 January~15 January
+T|change||piano class ab Sunday ko hai|rep~Saturday~Sunday
+T|change||gate code badal gaya, ab 5521 hai|rep~4410~5521
+T|change||onions aa gaye|del~onions
+T|change||The flight is at 9:10, not 7:40|rep~7:40~9:10
+T|change||rename Office to Work|ren~Office~Work
+T|change||watched Masaan|del~Masaan
+T|change||Lakshmi will come at 7:30 instead of 8|rep~8 am~7:30
+T|change||lab for gem5 is booked now|del~lab
+T|change||piano fees are 2800 now|rep~2500~2800
+T|delete||remove shampoo from groceries|del~shampoo
+T|delete||delete the gate code note|delnote~Gate code
+T|delete||movies wala note hata do|delnote~Movies to watch
+T|delete||take rice and onions off the list|dels~rice~onions
+T|delete||brake noise wali line hata do|del~brake
+T|delete||forget the Goa trip|delnote~Goa trip
+T|rule||From now on put anything about the car in Car service|rule~car
+T|rule||hamesha chhote jawab dena|rule~chhot|short|brief|concise
+T|rule||Office ke kaam Office note mein daalna, aage se|rule~office
+T|rule||Always reply in English|rule~english
+T|chat||thank you so much|chat
+T|chat||good night|chat
+T|several||got the rice, and add sugar|del~rice & add~Groceries~sugar
+T|several||Car service moved to 20 January and also note that the AC is not cooling|rep~12 January~20 January & add~*~AC
+T|several||what's the gate code? also add batteries to groceries|ans~4410 & add~Groceries~batteries
+T|several||shampoo hata do aur soap daal do|del~shampoo & add~Groceries~soap OR rep~shampoo~soap
+T|with rules|All shopping items go in the note Groceries;Keep answers short|phenyl khatam ho gaya, lana hai|add~Groceries~phenyl
+T|with rules|Put every task and reminder in the note Office|call the electrician tomorrow|add~Office~electrician
+T|with rules|Answer in English;Keep answers short|stop keeping your answers short|del~short

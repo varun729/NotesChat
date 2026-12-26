@@ -5,6 +5,7 @@ import java.time.LocalDate
 /** The tools the model can call, in the OpenAPI form that LiteRT-LM expects. */
 object ToolSpecs {
     private const val ID = """"note_id":{"type":"integer","description":"The number in [note N]"}"""
+    private const val N = """"note_id":{"type":"integer"}"""
 
     val all: List<String> = listOf(
         spec("search_notes", "Find notes by keywords. An empty query lists every note title.",
@@ -30,6 +31,20 @@ object ToolSpecs {
         spec("delete_note", "Ask the user to approve deleting a whole note.", ID, "note_id"),
     )
 
+    /** The same tools with only the descriptions that a name does not make clear. */
+    val short: List<String> = listOf(
+        spec("search_notes", "Find notes by keywords. Empty lists all titles.", """"query":{"type":"string"}""", "query"),
+        spec("read_note", "Read a note.", """$N,"start_line":{"type":"integer"}""", "note_id"),
+        spec("create_note", "Save new information as a new note.", """"title":{"type":"string","description":"1 to 5 words"},"text":{"type":"string"}""", "title", "text"),
+        spec("append_to_note", "Add only the new lines to a note.", """$N,"text":{"type":"string"}""", "note_id", "text"),
+        spec("replace_line", "Ask to change one line, or take part of it away.", """$N,"line":{"type":"integer"},"new_text":{"type":"string","description":"The whole new line"}""", "note_id", "line", "new_text"),
+        spec("delete_lines", "Ask to delete whole lines.", """$N,"lines":{"type":"array","items":{"type":"integer"}}""", "note_id", "lines"),
+        spec("rename_note", "Ask to change a title.", """$N,"new_title":{"type":"string"}""", "note_id", "new_title"),
+        spec("add_instruction", "Add one lasting rule for you.", """"rule":{"type":"string"}""", "rule"),
+        spec("rewrite_instructions", "Ask to reword all rules together.", """"text":{"type":"string"}""", "text"),
+        spec("delete_note", "Ask to delete a whole note.", N, "note_id"),
+    )
+
     private fun spec(name: String, description: String, properties: String, vararg required: String) =
         """{"name":"$name","description":"$description","parameters":{"type":"object","properties":{$properties},""" +
             """"required":[${required.joinToString(",") { "\"$it\"" }}]}}"""
@@ -49,6 +64,7 @@ class NoteTools(
     private val recording: String? = null,
     private val kind: Kind = Kind.SEVERAL,
     private val meaning: Meaning? = null,
+    private val room: Room = Room.FULL,
     private val onCard: (Card) -> Unit,
 ) {
     private val done = mutableSetOf<Pair<String, Map<String, Any?>>>()
@@ -96,15 +112,15 @@ class NoteTools(
     private fun search(query: String): Map<String, Any?> {
         val all = notes.all()
         if (query.isBlank()) {
-            return mapOf("total" to all.size, "titles" to all.take(60).map { "[note ${it.id}] ${it.title}" })
+            return mapOf("total" to all.size, "titles" to all.take(if (room == Room.SMALL) 30 else 60).map { "[note ${it.id}] ${it.title}" })
         }
         val found = NoteSearch.search(all, query, 5)
         if (found.isEmpty()) return mapOf("result" to "No notes match.")
-        return mapOf("result" to NoteFormat.block(found, 2000))
+        return mapOf("result" to NoteFormat.block(found, minOf(2000, room.read)))
     }
 
     private fun read(note: Note, start: Int): Map<String, Any?> =
-        mapOf("result" to NoteFormat.note(note, 2400, start.coerceAtLeast(1)))
+        mapOf("result" to NoteFormat.note(note, room.read, start.coerceAtLeast(1)))
 
     /** Creating a note that exists already means adding to it, not starting a second one. */
     private fun create(title: String, text: String): Map<String, Any?> {
