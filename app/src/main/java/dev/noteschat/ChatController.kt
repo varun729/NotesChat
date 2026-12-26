@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -111,6 +112,10 @@ class ChatController(private val context: Context) {
     /** The model that answers. */
     val which: StateFlow<LocalModel> = _which.asStateFlow()
     private val modelFile get() = modelFiles.getValue(_which.value)
+    private val _reasoning = MutableStateFlow(settings.getBoolean(REASONING, true))
+
+    /** Whether the model thinks before it handles a message. */
+    val reasoning: StateFlow<Boolean> = _reasoning.asStateFlow()
     private val _modelNotice = MutableStateFlow<String?>(null)
     val modelNotice: StateFlow<String?> = _modelNotice.asStateFlow()
     private val meaningFile = ModelFile.meaning(context)
@@ -195,10 +200,10 @@ class ChatController(private val context: Context) {
         File(context.filesDir, "undo").deleteRecursively()
         // Gets the changed system prompt ready while the user reads, instead of at the next message.
         scope.launch {
-            _instructions.drop(1).collectLatest { text ->
+            combine(_instructions, _reasoning) { text, reason -> text to reason }.drop(1).collectLatest { (text, reason) ->
                 engineLock.withLock {
                     try {
-                        engine?.prepare(text)
+                        engine?.prepare(text, reason)
                     } catch (e: Exception) {
                         Log.w(TAG, "The instructions will be prepared with the next message", e)
                     }
@@ -350,7 +355,7 @@ class ChatController(private val context: Context) {
             _model.value = ModelState.Loading
             _model.value = try {
                 trying(foreground)
-                engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value)
+                engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value)
                 trying(false)
                 ModelState.Ready
             } catch (e: Throwable) { // Includes a missing native library.
@@ -395,6 +400,11 @@ class ChatController(private val context: Context) {
             }
             onForeground()
         }
+    }
+
+    fun useReasoning(on: Boolean) {
+        settings.edit().putBoolean(REASONING, on).commit()
+        _reasoning.value = on
     }
 
     /** Frees the storage of a model that is not in use. It can be downloaded again. */
@@ -461,7 +471,7 @@ class ChatController(private val context: Context) {
         engine = null
         current.close()
         try {
-            val gemma = GemmaEngine.load(LocalModel.GEMMA, modelFiles.getValue(LocalModel.GEMMA).file.path, "", forSpeech = true)
+            val gemma = GemmaEngine.load(LocalModel.GEMMA, modelFiles.getValue(LocalModel.GEMMA).file.path, "", reasoning = false, forSpeech = true)
             listener = gemma
             return if (discardSpeech) "" else gemma.transcribe(sound, knownNames())
         } finally {
@@ -469,7 +479,7 @@ class ChatController(private val context: Context) {
             listener = null
             withContext(NonCancellable) {
                 try {
-                    engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value)
+                    engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value)
                 } catch (e: Throwable) {
                     Log.e(TAG, "Model did not load again after speech", e)
                     _model.value = ModelState.Failed(e.message ?: "Unknown error")
@@ -1065,6 +1075,7 @@ class ChatController(private val context: Context) {
     private companion object {
         const val TAG = "ChatController"
         const val MODEL = "model"
+        const val REASONING = "reasoning"
         const val TRYING = "trying"
         const val VAULT = "vault"
         const val INSTRUCTIONS = "text"

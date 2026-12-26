@@ -78,6 +78,10 @@ class NoteTools(
     var failedToWrite = false
         private set
 
+    /** A tool that saves or proposes something ran without an error, also if there was nothing new in it. */
+    var wrote = false
+        private set
+
     fun run(name: String, args: Map<String, Any?>): Map<String, Any?> = try {
         val toInstructions = name == "append_to_note" && args.int("note_id")?.toLong() == WithInstructions.ID
         if (name in kind.blocked || kind == Kind.RULE && name == "append_to_note" && !toInstructions) {
@@ -103,7 +107,7 @@ class NoteTools(
                 else propose(Change.DeleteNote(it.id, it.title, it.body))
             }
             else -> fail("There is no tool called $name")
-        }
+        }.also { if (name != "search_notes" && name != "read_note") wrote = true }
     } catch (e: ToolInputException) {
         if (name != "search_notes" && name != "read_note") failedToWrite = true
         mapOf("error" to e.message)

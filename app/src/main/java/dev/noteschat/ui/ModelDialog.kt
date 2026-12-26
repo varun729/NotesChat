@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,6 +65,18 @@ internal fun ModelDialog(controller: ChatController, onClose: () -> Unit) {
                             ) { Text("Delete the download") }
                         }
                     }
+                }
+                val reasoning by controller.reasoning.collectAsState()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Reasoning", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "The model thinks before it handles a message. Replies take longer.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = reasoning, onCheckedChange = controller::useReasoning)
                 }
             }
         },

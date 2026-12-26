@@ -51,18 +51,30 @@ class Agent(
             }
             onCard(it)
         }
-        var reply = model.sendUser(Decision.handle(kind), onText)
         var rounds = 0
-        while (reply.calls.isNotEmpty() && rounds++ < MAX_ROUNDS) {
-            onText("")
-            reply = model.sendToolResults(reply.calls.map { ToolResult(it.name, tools.run(it.name, it.args)) }, onText)
+        suspend fun handle(request: String): ModelReply {
+            var reply = model.sendUser(request, onText)
+            while (reply.calls.isNotEmpty() && rounds++ < MAX_ROUNDS) {
+                onText("")
+                reply = model.sendToolResults(reply.calls.map { ToolResult(it.name, tools.run(it.name, it.args)) }, onText)
+            }
+            return reply
         }
-        val nothingDone = tools.failedToWrite && added == 0 && proposals == 0
+        // The model sometimes says "saved" without calling a tool. A question back to the user is fine, though.
+        fun didNothing(reply: ModelReply) = kind in ACTING && added == 0 && proposals == 0 && duplicates.isEmpty() &&
+            !tools.wrote && '?' !in reply.text
+        var reply = handle(Decision.handle(kind))
+        if (didNothing(reply) && !tools.failedToWrite) {
+            onText("")
+            reply = handle(NUDGE)
+        }
+        val nothingDone = added == 0 && proposals == 0 && (tools.failedToWrite || didNothing(reply))
         if (duplicates.isNotEmpty() && added == 0 && proposals == 0) {
             return "Already in ${duplicates.map { "\"${it.noteTitle}\"" }.distinct().joinToString(" and ")}, so nothing was added."
         }
         // It also sometimes says "added" or "deleted" about a change that still waits for the user.
-        val said = readable(reply.text.trim()).takeUnless { proposals > 0 && added == 0 && !waits.containsMatchIn(it) }
+        val said = readable(reply.text.trim()).takeUnless { nothingDone && claims.containsMatchIn(it) || Kind.entries.any { k -> k.word == it.lowercase() } }
+            ?.takeUnless { proposals > 0 && added == 0 && !waits.containsMatchIn(it) }
         val answer = said.orEmpty().ifEmpty {
             when {
                 proposals > 0 -> "Please confirm or cancel the change below."
@@ -91,6 +103,10 @@ class Agent(
     companion object {
         private val noteNumber = Regex("(?i)\\[note (\\d{1,9})]|\\bnote (\\d{1,9})\\b|नोट (\\d{1,9})")
         private val waits = Regex("(?i)confirm|cancel|approv|wait|pending|before|ask")
+        private val claims = Regex("(?i)\\b(saved|added|noted|recorded|updated|changed|deleted|removed|renamed|kar diy[ae]|kar di|likh diya|hata diy[ae])\\b")
+        private val ACTING = setOf(Kind.SAVE, Kind.CHANGE, Kind.DELETE, Kind.RULE)
+        private const val NUDGE = "You called no tool, so nothing is saved or waiting for confirmation yet. Call the right tool now. " +
+            "Only if there is really nothing to save, change or delete, say so."
         const val MAX_ROUNDS = 8
         const val NOTHING_DONE = "Nothing was saved or changed."
     }

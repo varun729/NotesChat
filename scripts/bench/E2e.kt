@@ -3,11 +3,11 @@ import dev.noteschat.llm.*
 import kotlinx.coroutines.runBlocking
 import java.io.File
 
-/** Whole turns with a real model: message in, resulting cards and answer checked. args: model name, model file, meaning file, scenarios, first, count */
+/** Whole turns with a real model: message in, resulting cards and answer checked. args: model name, model file, meaning file, scenarios, first, count, "think" or "plain" */
 object E2e {
     @JvmStatic fun main(a: Array<String>) = runBlocking {
         val which = LocalModel.valueOf(a[0])
-        val engine = GemmaEngine.load(which, a[1], "")
+        val engine = GemmaEngine.load(which, a[1], "", reasoning = a[6] == "think")
         val meaning = EgMeaning(a[2])
         val lines = File(a[3]).readLines()
         val base = lines.filter { it.startsWith("NOTE|") }.map { it.split("|") }

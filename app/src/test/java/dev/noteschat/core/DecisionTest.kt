@@ -34,6 +34,28 @@ class DecisionTest {
         assertTrue(Kind.QUESTION.guidance in model.prompts.single())
     }
 
+    @Test fun `a model that says saved without saving is asked once more`() {
+        val (model, answer) = turn("save", ModelReply("I have saved it.", emptyList()), create, ModelReply("Saved in Dentist.", emptyList()))
+        assertEquals(2, model.prompts.size)
+        assertEquals("Friday at 5", plain.all().single().body)
+        assertEquals("Saved in Dentist.", answer)
+    }
+
+    @Test fun `an answer never claims something was saved when it was not`() {
+        for (reply in listOf("I have saved it.", "save", "Maine ise add kar diya hai.")) {
+            val (model, answer) = turn("save", ModelReply(reply, emptyList()), ModelReply(reply, emptyList()))
+            assertEquals(2, model.prompts.size)
+            assertFalse(answer, reply in answer)
+            assertTrue(answer, Agent.NOTHING_DONE in answer)
+        }
+    }
+
+    @Test fun `a question back to the user is not disturbed`() {
+        val (model, answer) = turn("delete", ModelReply("Which one do you mean?", emptyList()))
+        assertEquals(1, model.prompts.size)
+        assertEquals("Which one do you mean?", answer)
+    }
+
     @Test fun `a question saves nothing`() {
         val (_, answer) = turn("question", create, call("add_instruction", "rule" to "x"))
         assertTrue(plain.all().isEmpty() && cards.isEmpty() && saved.text.isEmpty())
