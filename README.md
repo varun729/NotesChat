@@ -147,6 +147,18 @@ See `llm/GemmaEngine.kt`.
 | Relevant notes placed in the prompt | Most questions need no search round trip |
 | Constrained decoding, thinking off | Valid tool calls and short replies |
 
+### NVIDIA models compared
+
+Tested in December 2026 on two CPU cores, with this app's prompts, thinking off, no tool definitions and a fresh conversation for each message:
+
+| Model | Kind of request right | Notes that belong together: found, wrongly joined |
+|---|---|---|
+| Gemma 4 E4B | 74 of 76 | 16 of 23, 0 wrong |
+| Nemotron 3.5 Bolt E4B (Gemma 4 E4B trained further by NVIDIA) | 68 of 76 | 19 of 23, 7 wrong |
+| Nemotron-4-Mini-Hindi-4B | 18 of 76 | 2 of 23, 4 wrong |
+
+The prompts were written for Gemma, which favours it. Tool calls were not compared. The published LiteRT-LM file of Bolt has a 2,048-token context, of which this app's prompt and tools take 1,782, and no audio encoder, so it could not run this app or its speech input. There is no LiteRT-LM file of the Hindi model.
+
 The model is unloaded after five minutes in the background. The time taken by the last reply is in the chat screen's menu, and runtime statistics are in logcat under `GemmaEngine`.
 
 ## Privacy
