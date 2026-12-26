@@ -44,18 +44,21 @@ enum class LocalModel(
     internal val answerTokens: Int,
     /** The most tokens the model may think before it handles a message, if reasoning is on. */
     internal val thoughtTokens: Int,
+
+    /** The same after a tool. With none, Gemma thinks aloud in its answer. With some, Bolt calls the tool again. */
+    internal val afterToolTokens: Int,
     internal val questionsAtOnce: Int,
     /** Whether it also writes down speech. */
     val hears: Boolean,
     internal val hasDrafter: Boolean,
 ) {
-    GEMMA("Gemma 4 E4B", Room.FULL, 4096, 1000, 768, 400, 5, hears = true, hasDrafter = true),
+    GEMMA("Gemma 4 E4B", Room.FULL, 4096, 1000, 768, 400, 160, 5, hears = true, hasDrafter = true),
 
     /**
      * NVIDIA's further training of Gemma 4 E4B, as published for LiteRT-LM: 2048 tokens of context, no audio
      * encoder and no drafter. Every message starts afresh, with the last few messages as text.
      */
-    BOLT("Nemotron 3.5 Bolt E4B", Room.SMALL, 2048, 0, 400, 250, 2, hears = false, hasDrafter = false),
+    BOLT("Nemotron 3.5 Bolt E4B", Room.SMALL, 2048, 0, 400, 250, 1, 2, hears = false, hasDrafter = false),
 }
 
 /**
@@ -174,7 +177,7 @@ class GemmaEngine private constructor(
     )
 
     override suspend fun sendToolResults(results: List<ToolResult>, onText: (String) -> Unit): ModelReply =
-        send(Message.tool(Contents.of(results.map { Content.ToolResponse(it.name, it.result) })), onText, thoughts = which.thoughtTokens * 2 / 5)
+        send(Message.tool(Contents.of(results.map { Content.ToolResponse(it.name, it.result) })), onText, thoughts = which.afterToolTokens)
 
     /**
      * A decision is only cut off by [limit]. The runtime's own responseFormat could restrict it to the
