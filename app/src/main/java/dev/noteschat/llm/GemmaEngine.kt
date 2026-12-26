@@ -58,7 +58,7 @@ enum class LocalModel(
      * NVIDIA's further training of Gemma 4 E4B, as published for LiteRT-LM: 2048 tokens of context, no audio
      * encoder and no drafter. Every message starts afresh, with the last few messages as text.
      */
-    BOLT("Nemotron 3.5 Bolt E4B", Room.SMALL, 2048, 0, 400, 250, 1, 2, hears = false, hasDrafter = false),
+    BOLT("Nemotron 3.5 Bolt E4B", Room.SMALL, 2048, 0, 400, 150, 1, 2, hears = false, hasDrafter = false),
 }
 
 /**

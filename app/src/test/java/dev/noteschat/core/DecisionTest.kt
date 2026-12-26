@@ -50,6 +50,26 @@ class DecisionTest {
         }
     }
 
+    private class Failing(private val afterTool: Boolean) : ChatModel {
+        override suspend fun sendUser(text: String, onText: (String) -> Unit): ModelReply {
+            if (!afterTool) error("full")
+            return ModelReply("", listOf(ToolRequest("create_note", mapOf("title" to "Dentist", "text" to "Monday 4 pm"))))
+        }
+        override suspend fun sendToolResults(results: List<ToolResult>, onText: (String) -> Unit): ModelReply = error("full")
+    }
+
+    @Test fun `new text is kept when the model fails`() {
+        for (afterTool in listOf(true, false)) {
+            val answer = runBlocking {
+                Agent(Failing(afterTool), notes) { "save" }.run("the whole long message to keep", LocalDateTime.of(2026, 12, 25, 13, 0),
+                    emptyList(), emptyList(), { "c" }, onCard = { cards += it }, onText = {})
+            }
+            assertEquals("Saved.", answer)
+        }
+        assertEquals(setOf("Dentist", "the whole long message to"), plain.all().map { it.title }.toSet())
+        assertTrue(plain.all().any { it.body == "the whole long message to keep" })
+    }
+
     @Test fun `a repeated save adds nothing and says nothing about duplicates`() {
         turn("save", create, call("append_to_note", "note_id" to 1, "text" to "Friday at 5"))
         assertEquals(1, plain.all().single().lines.size)

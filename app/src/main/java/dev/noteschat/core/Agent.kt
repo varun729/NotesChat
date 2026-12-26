@@ -3,6 +3,7 @@ package dev.noteschat.core
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 
 data class ToolRequest(val name: String, val args: Map<String, Any?>)
 data class ToolResult(val name: String, val result: Map<String, Any?>)
@@ -53,11 +54,25 @@ class Agent(
         }
         var rounds = 0
         suspend fun handle(request: String): ModelReply {
-            var reply = model.sendUser(request, onText)
+            var reply = try {
+                model.sendUser(request, onText)
+            } catch (e: Exception) {
+                if (e is CancellationException || kind != Kind.SAVE || tools.wrote) throw e
+                // The text must not be lost, so the app saves it as it is.
+                tools.run("create_note", mapOf("title" to message.split(Regex("\\s+")).take(5).joinToString(" "), "text" to NoteTools.MESSAGE_TOKEN))
+                return ModelReply("", emptyList())
+            }
             while (reply.calls.isNotEmpty() && rounds++ < MAX_ROUNDS) {
                 onText("")
                 val calls = reply.calls
-                reply = model.sendToolResults(calls.map { ToolResult(it.name, tools.run(it.name, it.args)) }, onText)
+                val results = calls.map { ToolResult(it.name, tools.run(it.name, it.args)) }
+                reply = try {
+                    model.sendToolResults(results, onText)
+                } catch (e: Exception) {
+                    // What the tools did stands, and the cards show it. Only the closing words are missing.
+                    if (e is CancellationException || added == 0 && proposals == 0) throw e
+                    ModelReply("", emptyList())
+                }
                 // Bolt sometimes stops without a word after reading a note.
                 val onlyRead = calls.all { it.name == "read_note" || it.name == "search_notes" }
                 if (onlyRead && reply.calls.isEmpty() && reply.text.isBlank()) reply = model.sendUser(READ_ON, onText)
@@ -72,12 +87,13 @@ class Agent(
             onText("")
             reply = handle(NUDGE)
         }
+        if (kind !in ACTING && added == 0 && proposals == 0 && reply.text.isBlank()) reply = handle(ANSWER)
         val nothingDone = added == 0 && proposals == 0 && (tools.failedToWrite || didNothing(reply))
         if (duplicates.isNotEmpty() && added == 0 && proposals == 0) {
             return "Already in ${duplicates.map { "\"${it.noteTitle}\"" }.distinct().joinToString(" and ")}, so nothing was added."
         }
         // It also sometimes says "added" or "deleted" about a change that still waits for the user.
-        val said = readable(reply.text.trim()).takeUnless { nothingDone && claims.containsMatchIn(it) || Kind.entries.any { k -> k.word == it.lowercase() } || brokenCall.containsMatchIn(it) }
+        val said = readable(reply.text.trim()).takeUnless { nothingDone && claims.containsMatchIn(it) || Kind.entries.any { k -> k.word == it.lowercase() } || brokenCall.containsMatchIn(it) || thinking.containsMatchIn(it) }
             ?.takeUnless { proposals > 0 && added == 0 && !waits.containsMatchIn(it) }
         val answer = said.orEmpty().ifEmpty {
             when {
@@ -110,9 +126,12 @@ class Agent(
         private val claims = Regex("(?i)\\b(saved|added|noted|recorded|updated|changed|deleted|removed|renamed|kar diy[ae]|kar di|likh diya|hata diy[ae])\\b")
         /** A tool call that came out as text, so that it did not run. */
         private val brokenCall = Regex("^[a-z]+_[a-z_]+\\s*[({]")
+        /** Thoughts that came out as the answer. */
+        private val thinking = Regex("^(<\\||The user\\b|\\d\\. ?\\*\\*)")
         private val ACTING = setOf(Kind.SAVE, Kind.CHANGE, Kind.DELETE, Kind.RULE)
         private const val NUDGE = "You called no tool, so nothing is saved or waiting for confirmation yet. Call the right tool now. " +
             "Only if there is really nothing to save, change or delete, say so."
+        private const val ANSWER = "Reply to the user's message now."
         private const val READ_ON = "Now go on with the user's message, using what the tool returned."
         const val MAX_ROUNDS = 8
         const val NOTHING_DONE = "Nothing was saved or changed."
@@ -122,7 +141,7 @@ class Agent(
 /** How many characters of text one turn may show the model. [SMALL] is for a context of 2048 tokens. */
 enum class Room(val message: Int, val notes: Int, val hits: Int, val titles: Int, val read: Int) {
     FULL(message = 2500, notes = 1800, hits = 4, titles = 12, read = 2400),
-    SMALL(message = 700, notes = 900, hits = 3, titles = 8, read = 900),
+    SMALL(message = 700, notes = 750, hits = 3, titles = 8, read = 900),
 }
 
 object Prompt {
