@@ -334,6 +334,18 @@ class ScreenTest {
         assertEquals(mapOf("Shopping list" to "milk\neggs\nmilk", "Dentist" to "Dentist is on 1 January at 5 pm"), notes)
     }
 
+    @Test fun `names are saved in the app`() {
+        val controller = ChatController(context)
+        controller.saveInstructions("Homework of Ishaan goes in School")
+        compose.setContent { NotesChatUi(controller) }
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Names for speech").performClick()
+        compose.onNodeWithText("Family, friends, places").performTextReplacement("Kavya\nAyush")
+        shot("14-names")
+        compose.onNodeWithText("Save").performClick()
+        assertEquals("Kavya\nAyush", ChatController(context).names.value)
+    }
+
     /** The file and key names were set in version 0.2. Renaming them would lose the instructions in an update. */
     @Test fun `instructions survive an update and never go to the vault`() {
         val vault = File(context.cacheDir, "vault").apply { File(this, ".obsidian").mkdirs() }

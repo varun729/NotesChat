@@ -12,6 +12,7 @@ import dev.noteschat.core.Confirmation
 import dev.noteschat.core.EditableNotes
 import dev.noteschat.core.InstructionStore
 import dev.noteschat.core.Kind
+import dev.noteschat.core.Names
 import dev.noteschat.core.Note
 import dev.noteschat.core.ProposalStatus
 import dev.noteschat.core.Recordings
@@ -72,6 +73,8 @@ class ChatController(private val context: Context) {
     private val db = NotesDb(context)
     private val settings = context.getSharedPreferences("notes", Context.MODE_PRIVATE)
     private val instructionFile = context.getSharedPreferences("instructions", Context.MODE_PRIVATE)
+    private val _names = MutableStateFlow(instructionFile.getString(NAMES, "").orEmpty())
+    val names: StateFlow<String> = _names.asStateFlow()
     private val _instructions = MutableStateFlow(instructionFile.getString(INSTRUCTIONS, "").orEmpty())
 
     /** The user's standing instructions, one per line. They are added to the model's system prompt. */
@@ -351,7 +354,7 @@ class ChatController(private val context: Context) {
                     _recording.value = file
                 }
                 _voice.value = VoiceState.Writing
-                val text = if (Speech.isSilent(sound)) "" else engineLock.withLock { engine?.transcribe(sound) }.orEmpty()
+                val text = if (Speech.isSilent(sound)) "" else engineLock.withLock { engine?.transcribe(sound, knownNames()) }.orEmpty()
                 if (discardSpeech) return@launch // A recording already stored stays, until the user removes it.
                 if (text.isEmpty()) _voiceProblem.value =
                     if (kept) "No speech was heard, but you can still save the recording." else "No speech was heard. Try again closer to the phone."
@@ -714,6 +717,15 @@ class ChatController(private val context: Context) {
         true
     }
 
+    private fun knownNames() = Names.known(Names.parse(_names.value), instructionStore.text, _notes.value)
+
+    /** Names that speech should be spelled with, in the app's own storage like the instructions. */
+    fun saveNames(text: String) {
+        val clean = Names.parse(text).joinToString("\n")
+        instructionFile.edit().putString(NAMES, clean).commit()
+        _names.value = clean
+    }
+
     /** Saves what the user typed on the instructions screen. */
     fun saveInstructions(text: String) {
         synchronized(instructionStore) { instructionStore.text = WithInstructions.clean(text).take(WithInstructions.MAX_CHARS) }
@@ -769,6 +781,7 @@ class ChatController(private val context: Context) {
         const val TAG = "ChatController"
         const val VAULT = "vault"
         const val INSTRUCTIONS = "text"
+        const val NAMES = "names"
         const val OFFER_MEANING = "offerMeaning"
         const val KEEP = "keep_recording"
         const val VOICE_NOTES = "Voice notes"

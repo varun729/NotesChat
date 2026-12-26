@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import dev.noteschat.ChatController
 import dev.noteschat.ModelState
+import dev.noteschat.core.Names
 import dev.noteschat.core.WithInstructions
 
 // An ink-and-paper palette. Tertiary (green) marks added text, error (red pencil) marks text to be removed.
@@ -56,6 +57,8 @@ fun NotesChatUi(controller: ChatController) {
         var showNotes by rememberSaveable { mutableStateOf(false) }
         var openNote by rememberSaveable { mutableStateOf<Long?>(null) }
         var showInstructions by rememberSaveable { mutableStateOf(false) }
+        var showNames by rememberSaveable { mutableStateOf(false) }
+        val names by controller.names.collectAsState()
         val instructions by controller.instructions.collectAsState()
         val notes by controller.notes.collectAsState()
         val model by controller.model.collectAsState()
@@ -68,6 +71,12 @@ fun NotesChatUi(controller: ChatController) {
         val recordings = remember(controller) { RecordingAccess(controller.player, controller::findRecording) }
         CompositionLocalProvider(LocalRecordings provides recordings) {
             when {
+                showNames -> NamesScreen(
+                    saved = names,
+                    found = remember(instructions, notes) { Names.found(instructions, notes) },
+                    onSave = controller::saveNames,
+                    onBack = { showNames = false },
+                )
                 showInstructions -> InstructionsScreen(
                     saved = instructions,
                     onAdd = controller::addInstruction,
@@ -91,6 +100,7 @@ fun NotesChatUi(controller: ChatController) {
                     noteCount = notes.size,
                     onNotes = { showNotes = true },
                     onInstructions = { showInstructions = true },
+                    onNames = { showNames = true },
                     onOpenNote = { id ->
                         if (id == WithInstructions.ID) showInstructions = true
                         else if (notes.any { it.id == id }) openNote = id

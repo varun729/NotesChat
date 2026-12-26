@@ -23,6 +23,7 @@ import dev.noteschat.core.ChatModel
 import dev.noteschat.core.Decider
 import dev.noteschat.core.Decision
 import dev.noteschat.core.ModelReply
+import dev.noteschat.core.Names
 import dev.noteschat.core.Prompt
 import dev.noteschat.core.Speech
 import dev.noteschat.core.ToolRequest
@@ -181,7 +182,7 @@ class GemmaEngine private constructor(
     }
 
     /** Writes down recorded speech. It uses a conversation of its own, so it can't start any tool. */
-    suspend fun transcribe(sound: ShortArray): String {
+    suspend fun transcribe(sound: ShortArray, names: List<String> = emptyList()): String {
         stopped = false
         return Speech.parts(sound).map { part ->
             if (stopped) throw CancellationException("Stopped")
@@ -193,13 +194,13 @@ class GemmaEngine private constructor(
                 ),
             ).use { listener ->
                 val message = Message.user(
-                    Contents.of(listOf(Content.Text(Prompt.TRANSCRIBE), Content.AudioBytes(Speech.wav(sound, part)))),
+                    Contents.of(listOf(Content.Text(Prompt.TRANSCRIBE + Names.hint(names)), Content.AudioBytes(Speech.wav(sound, part)))),
                 )
                 listener.sendMessageStream(message, maxOutputToken = MAX_SPEECH_TOKENS)
                     .buffer(Channel.UNLIMITED)
                     .collect { text.append(it.toString()) }
             }
-            Speech.words(text.toString())
+            Names.fix(Speech.words(text.toString()), names)
         }.filter { it.isNotEmpty() }.joinToString(" ")
     }
 

@@ -70,6 +70,7 @@ fun ChatScreen(
     noteCount: Int,
     onNotes: () -> Unit,
     onInstructions: () -> Unit,
+    onNames: () -> Unit,
     onOpenNote: (Long) -> Unit,
 ) {
     val model by controller.model.collectAsState()
@@ -99,6 +100,13 @@ fun ChatScreen(
                             onClick = {
                                 menu = false
                                 onInstructions()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Names for speech") },
+                            onClick = {
+                                menu = false
+                                onNames()
                             },
                         )
                         if (similar is ModelState.Missing) DropdownMenuItem(

@@ -92,6 +92,12 @@ Measured on 12 clips of the CoSHE-500 Hinglish set (4.6 minutes), on two CPU cor
 
 Do not put an example sentence in the transcription prompt. With one, the model returned that sentence for plain noise.
 
+### Names
+
+Gemma writes names as it hears them, so one name can come out in several spellings. *Names for speech* in the menu holds the right ones. They are kept in the app's own storage, like the instructions. Capitalised words in the instructions, and in notes whose title mentions family, names, people, contacts or friends, are used too.
+
+`core/Names.kt` does two things with them: the request to write down speech lists the names, and afterwards a capitalised word that sounds the same as a name ("Ishan") gets its spelling ("Ishaan"). As with all speech, the user checks the text before it is sent.
+
 ## Voice recordings
 
 `core/Recordings.kt` stores a kept recording as a WAV file (16 kHz mono, about 1 MB for 30 seconds) and adds a line such as `![[Voice 2026-12-25 143000.wav]]` under the text in the note. In a vault, the files go in its `Recordings` folder and Obsidian plays them from that line.
