@@ -50,6 +50,19 @@ class DecisionTest {
         }
     }
 
+    @Test fun `a repeated save adds nothing and says nothing about duplicates`() {
+        turn("save", create, call("append_to_note", "note_id" to 1, "text" to "Friday at 5"))
+        assertEquals(1, plain.all().single().lines.size)
+        assertTrue(cards.single() is Card.Added)
+    }
+
+    @Test fun `a model that falls silent after reading is asked to go on`() {
+        plain.seed("Gym", "Monday")
+        val (model, answer) = turn("question", call("read_note", "note_id" to 1), ModelReply("", emptyList()), ModelReply("On Monday.", emptyList()))
+        assertEquals(2, model.prompts.size)
+        assertEquals("On Monday.", answer)
+    }
+
     @Test fun `a question back to the user is not disturbed`() {
         val (model, answer) = turn("delete", ModelReply("Which one do you mean?", emptyList()))
         assertEquals(1, model.prompts.size)

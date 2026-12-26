@@ -56,7 +56,11 @@ class Agent(
             var reply = model.sendUser(request, onText)
             while (reply.calls.isNotEmpty() && rounds++ < MAX_ROUNDS) {
                 onText("")
-                reply = model.sendToolResults(reply.calls.map { ToolResult(it.name, tools.run(it.name, it.args)) }, onText)
+                val calls = reply.calls
+                reply = model.sendToolResults(calls.map { ToolResult(it.name, tools.run(it.name, it.args)) }, onText)
+                // Bolt sometimes stops without a word after reading a note.
+                val onlyRead = calls.all { it.name == "read_note" || it.name == "search_notes" }
+                if (onlyRead && reply.calls.isEmpty() && reply.text.isBlank()) reply = model.sendUser(READ_ON, onText)
             }
             return reply
         }
@@ -109,6 +113,7 @@ class Agent(
         private val ACTING = setOf(Kind.SAVE, Kind.CHANGE, Kind.DELETE, Kind.RULE)
         private const val NUDGE = "You called no tool, so nothing is saved or waiting for confirmation yet. Call the right tool now. " +
             "Only if there is really nothing to save, change or delete, say so."
+        private const val READ_ON = "Now go on with the user's message, using what the tool returned."
         const val MAX_ROUNDS = 8
         const val NOTHING_DONE = "Nothing was saved or changed."
     }
@@ -201,7 +206,13 @@ object Prompt {
         events.forEach { append("App: $it\n") }
         append("\nUser message:\n")
         if (message.length <= room.message) append(message)
-        else append("${message.take(room.message)}\n(The message is longer than shown. Save it with ${NoteTools.MESSAGE_TOKEN}.)")
+        else {
+            append("${message.take(room.message)}\n(The message is longer than shown. ")
+            append(
+                if (room == Room.SMALL) "To save it, give exactly ${NoteTools.MESSAGE_TOKEN} as the text. Do not write the message out.)"
+                else "Save it with ${NoteTools.MESSAGE_TOKEN}.)",
+            )
+        }
     }
 
     private val clock = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ENGLISH)

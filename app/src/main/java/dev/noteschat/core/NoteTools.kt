@@ -72,6 +72,7 @@ class NoteTools(
 
     private var recordingUsed = recording == null
     private var askedForAll = false
+    private val addedNow = mutableSetOf<String>()
     private val onlyAddsRule = kind != Kind.SEVERAL && WithInstructions.onlyAdds(userMessage)
 
     /** A tool that should have saved or proposed something could not. */
@@ -135,6 +136,7 @@ class NoteTools(
         val body = withRecording(fresh)
         val note = notes.create(title.oneLine().take(80), body)
         recordingUsed = true
+        addedNow += fresh.lines()
         onCard(Card.Added(newId(), note.id, note.title, body, createdNote = true))
         askAboutSimilar(fresh, body, note.id, saved)
         return mapOf("status" to "saved", "note_id" to note.id)
@@ -146,6 +148,7 @@ class NoteTools(
         val body = withRecording(fresh)
         notes.append(note.id, body) ?: fail("That note no longer exists")
         recordingUsed = true
+        addedNow += fresh.lines()
         onCard(Card.Added(newId(), note.id, note.title, body, createdNote = false))
         askAboutSimilar(fresh, body, note.id, saved)
         return mapOf("status" to "saved", "note_id" to note.id)
@@ -158,10 +161,12 @@ class NoteTools(
         val lines = text.split("\n")
         if (lines.size > 40) return text
         val found = lines.associateWith { Similar.exact(it, saved, target) }.filterValues { it != null }
+        // The model repeated itself. Nothing to tell the user.
+        if (lines.all { it.isBlank() || it in found && it in addedNow }) return null
         val rest = lines.filter { it !in found }
         // Taking single lines out of running text would damage it, so that is done only for lists.
         if (found.isEmpty() || rest.any { it.isNotBlank() } && lines.any { it.length > 80 }) return text
-        found.entries.groupBy({ it.value!!.note }, { it.key }).forEach { (note, same) ->
+        found.entries.filter { it.key !in addedNow }.groupBy({ it.value!!.note }, { it.key }).forEach { (note, same) ->
             onCard(Card.Duplicate(newId(), note.id, note.title, same.joinToString("\n")))
         }
         return rest.takeIf { it.any(String::isNotBlank) }?.joinToString("\n")?.trim('\n')
