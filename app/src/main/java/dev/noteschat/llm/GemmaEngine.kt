@@ -187,9 +187,10 @@ class GemmaEngine private constructor(
         val calls = mutableListOf<ToolRequest>()
         var finish: String? = null
         // The runtime drops chunks when the flow's buffer is full, so the buffer must be unlimited.
-        val budget = if (reasoning) thoughts else 0
+        // In 0.21.0 a single message can't switch thinking off again, and 0 is ignored, but a limit of 1 token works.
+        val budget = if (reasoning) thoughts.coerceAtLeast(1) else 0
         val thought = StringBuilder()
-        current.sendMessageStream(message, maxOutputToken = limit + budget, thinkingConfig = ThinkingConfig(enableThinking = budget > 0, thinkingTokenBudget = budget))
+        current.sendMessageStream(message, maxOutputToken = limit + budget, thinkingConfig = ThinkingConfig(enableThinking = reasoning, thinkingTokenBudget = budget))
             .buffer(Channel.UNLIMITED)
             .collect { chunk ->
                 if (!sawOutput) {
@@ -198,7 +199,7 @@ class GemmaEngine private constructor(
                 }
                 chunk.channels["thought"]?.let(thought::append)
                 chunk.toolCalls.forEach { calls += ToolRequest(it.name, it.arguments) }
-                val piece = chunk.toString()
+                val piece = chunk.toString().replace(END_OF_THOUGHT, "") // Left over when a thought was cut off.
                 if (piece.isNotEmpty()) {
                     text.append(piece)
                     onText(text.toString())
@@ -286,6 +287,7 @@ class GemmaEngine private constructor(
 
     companion object {
         private const val TAG = "GemmaEngine"
+        private const val END_OF_THOUGHT = "<channel|>"
         private const val MAX_SPEECH_TOKENS = 500
         private const val DECISION_TOKENS = 12
         private const val MAX_ANSWER_TOKENS = 200
