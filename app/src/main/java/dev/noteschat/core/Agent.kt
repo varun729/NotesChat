@@ -73,7 +73,7 @@ class Agent(
             return "Already in ${duplicates.map { "\"${it.noteTitle}\"" }.distinct().joinToString(" and ")}, so nothing was added."
         }
         // It also sometimes says "added" or "deleted" about a change that still waits for the user.
-        val said = readable(reply.text.trim()).takeUnless { nothingDone && claims.containsMatchIn(it) || Kind.entries.any { k -> k.word == it.lowercase() } }
+        val said = readable(reply.text.trim()).takeUnless { nothingDone && claims.containsMatchIn(it) || Kind.entries.any { k -> k.word == it.lowercase() } || brokenCall.containsMatchIn(it) }
             ?.takeUnless { proposals > 0 && added == 0 && !waits.containsMatchIn(it) }
         val answer = said.orEmpty().ifEmpty {
             when {
@@ -104,6 +104,8 @@ class Agent(
         private val noteNumber = Regex("(?i)\\[note (\\d{1,9})]|\\bnote (\\d{1,9})\\b|नोट (\\d{1,9})")
         private val waits = Regex("(?i)confirm|cancel|approv|wait|pending|before|ask")
         private val claims = Regex("(?i)\\b(saved|added|noted|recorded|updated|changed|deleted|removed|renamed|kar diy[ae]|kar di|likh diya|hata diy[ae])\\b")
+        /** A tool call that came out as text, so that it did not run. */
+        private val brokenCall = Regex("^[a-z]+_[a-z_]+\\s*[({]")
         private val ACTING = setOf(Kind.SAVE, Kind.CHANGE, Kind.DELETE, Kind.RULE)
         private const val NUDGE = "You called no tool, so nothing is saved or waiting for confirmation yet. Call the right tool now. " +
             "Only if there is really nothing to save, change or delete, say so."

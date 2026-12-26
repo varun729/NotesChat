@@ -42,7 +42,7 @@ class DecisionTest {
     }
 
     @Test fun `an answer never claims something was saved when it was not`() {
-        for (reply in listOf("I have saved it.", "save", "Maine ise add kar diya hai.")) {
+        for (reply in listOf("I have saved it.", "save", "Maine ise add kar diya hai.", "delete_lines{lines:[3],note_id:1}")) {
             val (model, answer) = turn("save", ModelReply(reply, emptyList()), ModelReply(reply, emptyList()))
             assertEquals(2, model.prompts.size)
             assertFalse(answer, reply in answer)
