@@ -3,6 +3,7 @@
 A chat interface to your notes, with Gemma 4 E4B running on the phone. Built for the Galaxy S23 Ultra.
 
 - **New text** is saved immediately, to a matching note or a new one. Each addition has an Undo button.
+- **Duplicates:** text you have already is not saved twice. If a new line is like an older one, also in other words or across Hindi and English, both are kept and the app offers to replace the older one.
 - **Edits, renames and deletions** appear as a card showing the exact text affected. Nothing happens until you tap the button or type "yes".
 - **Questions** are answered from your notes.
 - **Dates:** "tomorrow" is saved with its date. Lines with a weekday get the day they were noted.
@@ -19,7 +20,7 @@ A chat interface to your notes, with Gemma 4 E4B running on the phone. Built for
 
 **Computer:** open the folder in a current Android Studio, or run `./gradlew installRelease` with the phone connected (JDK 21, Android SDK).
 
-On first launch, tap **Download model** (3.7 GB, once). The first load compiles GPU programs and takes longest.
+On first launch, tap **Download model** (3.7 GB, once, and 165 MB for the small model that compares meanings). The first load compiles GPU programs and takes longest.
 
 ### Signing
 
@@ -50,6 +51,23 @@ Both steps run in one conversation with Gemma 4 E4B, so the message is processed
 | Laya multilingual, not trained for this | 34 of 76 at best | 678 MB |
 
 The prompt was adjusted after a first run on the same messages, so expect somewhat lower accuracy on new ones. Do not use the runtime's `responseFormat` to restrict the decision: in LiteRT-LM 0.21.0 the restriction stays on for the answer.
+
+## Duplicates and similar lines
+
+`core/Similar.kt` compares each new line with the saved ones, after the model has chosen where to put it.
+
+- **The same line** is left out, and a card says where it is, with *Add it again*. A short item such as "milk" counts only within one note. Finished tasks (`- [x]`) do not count.
+- **A similar line** is saved as usual. A card shows the older line with *Replace* and *Keep both*. Nothing old changes without that tap.
+- **Similar meaning** uses EmbeddingGemma 2 (270M, text) on the CPU, through the same LiteRT-LM library (`llm/MeaningEngine.kt`). Each line becomes a vector once, stored in the app under a hash of its text, never in a vault. Without this model, only shared words count.
+
+Notes that are close in meaning to a message are also shown to Gemma, so that "bijli wale ka number" finds the note "Electrician contact".
+
+On 52 new lines (English, Hindi and Hinglish) that were not used to choose the limits:
+
+| | Rewordings found | Unrelated lines flagged |
+|---|---|---|
+| By meaning | 20 of 26 | 3 of 26 |
+| By shared words only | 10 of 26 | 1 of 26 |
 
 ## Instructions
 
@@ -110,7 +128,7 @@ The model is unloaded after five minutes in the background. The time taken by th
 
 ## Privacy
 
-Internet access is used only for the model download. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off, so use **Export** in the notes list to keep a copy. The export has the text only, not the recordings. Uninstalling the app deletes those notes, their recordings, the instructions and the model, but not a vault.
+Internet access is used only for the model downloads. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off, so use **Export** in the notes list to keep a copy. The export has the text only, not the recordings. Uninstalling the app deletes those notes, their recordings, the instructions and the model, but not a vault.
 
 ## License
 

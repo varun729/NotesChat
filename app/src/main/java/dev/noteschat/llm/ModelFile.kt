@@ -6,15 +6,23 @@ import android.net.Uri
 import android.os.StatFs
 import java.io.File
 
-/** Gemma 4 E4B (instruction tuned), pinned to one published revision, and its one-time download. */
-class ModelFile(private val context: Context) {
+/** A model, pinned to one published revision, and its one-time download. */
+class ModelFile private constructor(
+    private val context: Context,
+    private val title: String,
+    private val repository: String,
+    private val name: String,
+    val size: Long,
+    private val folder: String,
+    private val key: String,
+) {
     private val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
     private val prefs = context.getSharedPreferences("model", Context.MODE_PRIVATE)
-    private val dir: File get() = checkNotNull(context.getExternalFilesDir(FOLDER)) { "Phone storage is not available" }
-    private val part: File get() = File(dir, "$NAME.part")
+    private val dir: File get() = checkNotNull(context.getExternalFilesDir(folder)) { "Phone storage is not available" }
+    private val part: File get() = File(dir, "$name.part")
 
-    val file: File get() = File(dir, NAME)
-    val isReady: Boolean get() = file.length() == SIZE_BYTES
+    val file: File get() = File(dir, name)
+    val isReady: Boolean get() = file.length() == size
 
     sealed interface Status {
         data object None : Status
@@ -26,21 +34,21 @@ class ModelFile(private val context: Context) {
     fun start(allowMobileData: Boolean) {
         cancel()
         val free = StatFs(dir.path).availableBytes
-        val needed = SIZE_BYTES + 1_000_000_000
+        val needed = size + maxOf(200_000_000, size / 4)
         check(free >= needed) { "Free up ${"%.1f".format((needed - free) / 1e9)} GB of storage first" }
-        val request = DownloadManager.Request(Uri.parse(URL))
-            .setTitle("Gemma 4 E4B for Notes Chat")
+        val request = DownloadManager.Request(Uri.parse("https://huggingface.co/litert-community/$repository/$name?download=true"))
+            .setTitle("$title for Notes Chat")
             .setAllowedOverMetered(allowMobileData)
             .setAllowedOverRoaming(false)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-            .setDestinationInExternalFilesDir(context, FOLDER, part.name)
-        prefs.edit().putLong(KEY, manager.enqueue(request)).commit()
+            .setDestinationInExternalFilesDir(context, folder, part.name)
+        prefs.edit().putLong(key, manager.enqueue(request)).commit()
     }
 
     fun cancel() {
-        val id = prefs.getLong(KEY, -1)
+        val id = prefs.getLong(key, -1)
         if (id != -1L) manager.remove(id)
-        prefs.edit().remove(KEY).commit()
+        prefs.edit().remove(key).commit()
         part.delete()
     }
 
@@ -53,7 +61,7 @@ class ModelFile(private val context: Context) {
     /** Reads progress. When the download has finished, checks the file and moves it into place. */
     fun poll(): Status {
         if (isReady) return Status.Done
-        val id = prefs.getLong(KEY, -1)
+        val id = prefs.getLong(key, -1)
         if (id == -1L) return Status.None
         manager.query(DownloadManager.Query().setFilterById(id)).use { c ->
             if (!c.moveToFirst()) return failed("The download was cancelled")
@@ -76,11 +84,11 @@ class ModelFile(private val context: Context) {
     }
 
     private fun finish(): Status {
-        if (part.length() != SIZE_BYTES || !hasModelHeader(part)) {
+        if (part.length() != size || !hasModelHeader(part)) {
             return failed("The downloaded file is not the expected model")
         }
         if (!part.renameTo(file)) return failed("The model could not be moved into place")
-        prefs.edit().remove(KEY).commit()
+        prefs.edit().remove(key).commit()
         return Status.Done
     }
 
@@ -95,11 +103,15 @@ class ModelFile(private val context: Context) {
     }
 
     companion object {
-        const val SIZE_BYTES = 3_659_530_240L
-        private const val NAME = "gemma-4-E4B-it.litertlm"
-        private const val FOLDER = "model"
-        private const val KEY = "download"
-        private const val URL = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/" +
-            "28299f30ee4d43294517a4ac93abd6163412f07f/$NAME?download=true"
+        fun gemma(context: Context) = ModelFile(
+            context, "Gemma 4 E4B", "gemma-4-E4B-it-litert-lm/resolve/28299f30ee4d43294517a4ac93abd6163412f07f",
+            "gemma-4-E4B-it.litertlm", 3_659_530_240L, "model", "download",
+        )
+
+        /** EmbeddingGemma 2, which compares texts by meaning. */
+        fun meaning(context: Context) = ModelFile(
+            context, "EmbeddingGemma 2", "embeddinggemma-2-text-270m-litert-lm/resolve/9be6e8b90982095dc05c2bd162e4b954ee4dbac7",
+            "embeddinggemma-2-text-270m.litertlm", 164_626_432L, "meaning", "meaning",
+        )
     }
 }

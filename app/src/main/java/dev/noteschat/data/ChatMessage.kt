@@ -24,6 +24,11 @@ object CardJson {
     private fun encode(card: Card): JSONObject = when (card) {
         is Card.Added -> JSONObject().put("type", "added").put("id", card.id).put("note", card.noteId)
             .put("title", card.noteTitle).put("text", card.text).put("created", card.createdNote).put("undone", card.undone)
+        is Card.Duplicate -> JSONObject().put("type", "duplicate").put("id", card.id).put("note", card.noteId)
+            .put("title", card.noteTitle).put("text", card.text).put("status", card.status.name)
+        is Card.Similar -> JSONObject().put("type", "similar").put("id", card.id).put("note", card.noteId).put("title", card.noteTitle)
+            .put("line", card.old.number).put("old", card.old.text).put("newNote", card.newNoteId).put("new", card.new)
+            .put("status", card.status.name)
         is Card.Recording -> JSONObject().put("type", "recording").put("id", card.id)
             .put("names", JSONArray(card.names)).put("status", card.status.name)
         is Card.Proposal -> encode(card.change).put("id", card.id).put("status", card.status.name)
@@ -53,6 +58,11 @@ object CardJson {
         val title = o.getString("title")
         val change = when (val type = o.getString("type")) {
             "added" -> return Card.Added(id, note, title, o.getString("text"), o.getBoolean("created"), o.getBoolean("undone"))
+            "duplicate" -> return Card.Duplicate(id, note, title, o.getString("text"), ProposalStatus.valueOf(o.getString("status")))
+            "similar" -> return Card.Similar(
+                id, note, title, LineRef(o.getInt("line"), o.getString("old")), o.getLong("newNote"), o.getString("new"),
+                ProposalStatus.valueOf(o.getString("status")),
+            )
             "replace" -> Change.ReplaceLine(note, title, LineRef(o.getInt("line"), o.getString("old")), o.getString("new"))
             "lines" -> Change.DeleteLines(note, title, o.getJSONArray("lines").let { a ->
                 (0 until a.length()).map { i -> a.getJSONObject(i).let { LineRef(it.getInt("n"), it.getString("t")) } }

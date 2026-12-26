@@ -62,7 +62,6 @@ import dev.noteschat.core.ProposalStatus
 import dev.noteschat.core.Recordings
 import dev.noteschat.core.WithInstructions
 import dev.noteschat.data.ChatMessage
-import dev.noteschat.llm.ModelFile
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,6 +76,7 @@ fun ChatScreen(
     val messages by controller.messages.collectAsState()
     val busy by controller.busy.collectAsState()
     val speed by controller.speed.collectAsState()
+    val similar by controller.meaningState.collectAsState()
     var menu by remember { mutableStateOf(false) }
     var askClear by remember { mutableStateOf(false) }
     var showVault by remember { mutableStateOf(false) }
@@ -99,6 +99,13 @@ fun ChatScreen(
                             onClick = {
                                 menu = false
                                 onInstructions()
+                            },
+                        )
+                        if (similar is ModelState.Missing) DropdownMenuItem(
+                            text = { Text("Spot similar notes (165 MB)") },
+                            onClick = {
+                                menu = false
+                                controller.downloadMeaning(allowMobileData = true)
                             },
                         )
                         DropdownMenuItem(
@@ -129,6 +136,7 @@ fun ChatScreen(
                 else -> {
                     Messages(messages, busy, controller, onOpenNote, Modifier.weight(1f).fillMaxWidth())
                     ModelLine(state, onRetry = controller::onForeground)
+                    if (state is ModelState.Ready) MeaningLine(controller)
                     Composer(state is ModelState.Ready, busy, controller)
                 }
             }
@@ -162,7 +170,7 @@ private fun Setup(state: ModelState, controller: ChatController, modifier: Modif
         Text("Your notes stay on this phone", style = MaterialTheme.typography.headlineSmall)
         Text(
             "Gemma 4 E4B reads and files your notes here, with no server involved. " +
-                "It is a one-time 3.7 GB download. After that the app works offline.",
+                "It is a one-time 3.7 GB download, and 165 MB for a small model that spots similar notes. After that the app works offline.",
         )
         if (controller.hasLowMemory) {
             Text(
@@ -172,9 +180,9 @@ private fun Setup(state: ModelState, controller: ChatController, modifier: Modif
             )
         }
         if (state is ModelState.Downloading) {
-            val done = state.bytes.toFloat() / ModelFile.SIZE_BYTES
+            val done = state.bytes.toFloat() / controller.modelSize
             LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth())
-            Text(state.note ?: "%.2f of %.2f GB".format(state.bytes / 1e9, ModelFile.SIZE_BYTES / 1e9))
+            Text(state.note ?: "%.2f of %.2f GB".format(state.bytes / 1e9, controller.modelSize / 1e9))
             Text("You can leave the app while this runs.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(onClick = controller::cancelDownload) { Text("Cancel download") }
         } else {
@@ -211,6 +219,34 @@ private fun ModelLine(state: ModelState, onRetry: () -> Unit) {
             TextButton(onClick = onRetry) { Text("Try again") }
         }
         else -> Unit
+    }
+}
+
+/** Offers the small model for similar meanings, and shows its download. Nothing else waits for it. */
+@Composable
+private fun MeaningLine(controller: ChatController) {
+    val state by controller.meaningState.collectAsState()
+    val offer by controller.offerMeaning.collectAsState()
+    val colors = MaterialTheme.colorScheme
+    val current = state
+    when {
+        current is ModelState.Downloading -> Text(
+            "Downloading the model for similar notes: " + (current.note ?: "%.0f of %.0f MB".format(current.bytes / 1e6, controller.meaningSize / 1e6)),
+            Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+        current is ModelState.Missing && (offer || current.error != null) -> Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Text(
+                current.error ?: "Spot notes that say the same in other words, also across Hindi and English. One 165 MB download, used only on this phone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (current.error != null) colors.error else colors.onSurfaceVariant,
+            )
+            Row {
+                TextButton(onClick = { controller.downloadMeaning(allowMobileData = true) }) { Text(if (current.error != null) "Try again" else "Download") }
+                if (current.error == null) TextButton(onClick = controller::declineMeaning) { Text("Not now") }
+            }
+        }
     }
 }
 
@@ -279,6 +315,17 @@ private fun Reply(message: ChatMessage, waiting: String?, controller: ChatContro
                     card,
                     onOpen = { onOpenNote(card.noteId) },
                     onUndo = { controller.undo(message.id, card.id) },
+                )
+                is Card.Duplicate -> DuplicateCard(
+                    card,
+                    onOpen = { onOpenNote(card.noteId) },
+                    onAdd = { controller.addAgain(message.id, card.id) },
+                )
+                is Card.Similar -> SimilarCard(
+                    card,
+                    onOpen = { onOpenNote(card.noteId) },
+                    onReplace = { controller.answerSimilar(message.id, card.id, replace = true) },
+                    onKeep = { controller.answerSimilar(message.id, card.id, replace = false) },
                 )
                 is Card.Recording -> RecordingCard(
                     card,
@@ -384,6 +431,45 @@ private fun ProposalCard(card: Card.Proposal, onConfirm: () -> Unit, onCancel: (
             ProposalStatus.APPLIED -> Outcome(if (deletes) "Deleted" else "Changed")
             ProposalStatus.DECLINED -> Outcome("Cancelled. Nothing was changed.")
             ProposalStatus.OUTDATED -> Outcome("Not done, because the note changed after this was suggested. Ask again.")
+        }
+    }
+}
+
+@Composable
+private fun DuplicateCard(card: Card.Duplicate, onOpen: () -> Unit, onAdd: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    CardFrame(colors.onSurfaceVariant, "Already in ${card.noteTitle}", onOpen) {
+        Clip(card.text)
+        when (card.status) {
+            ProposalStatus.PENDING -> TextButton(onClick = onAdd, contentPadding = PaddingValues(0.dp)) { Text("Add it again") }
+            ProposalStatus.APPLIED -> Outcome("Added again")
+            else -> Outcome("Not added, because the note is gone.")
+        }
+    }
+}
+
+@Composable
+private fun SimilarCard(card: Card.Similar, onOpen: () -> Unit, onReplace: () -> Unit, onKeep: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    CardFrame(colors.primary, "Similar to a line in ${card.noteTitle}", onOpen) {
+        if (card.status == ProposalStatus.PENDING) {
+            Text("You already had:", color = colors.onSurfaceVariant)
+            Clip(card.old.text, all = true)
+            Text("Replace it with:", color = colors.onSurfaceVariant)
+            Clip(card.new, colors.tertiary, all = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onReplace) { Text("Replace") }
+                OutlinedButton(onClick = onKeep) { Text("Keep both") }
+            }
+        } else {
+            Clip(card.old.text, struck = card.status == ProposalStatus.APPLIED)
+            Outcome(
+                when (card.status) {
+                    ProposalStatus.APPLIED -> "Replaced"
+                    ProposalStatus.DECLINED -> "Both kept"
+                    else -> "Not replaced, because one of the notes changed."
+                },
+            )
         }
     }
 }

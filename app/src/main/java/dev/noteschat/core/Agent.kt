@@ -15,7 +15,12 @@ interface ChatModel {
 }
 
 /** Decides what kind of request a message is, then runs it to its final answer, passing the model's tool calls to [NoteTools]. */
-class Agent(private val model: ChatModel, private val notes: AppendOnlyNotes, private val decider: Decider) {
+class Agent(
+    private val model: ChatModel,
+    private val notes: AppendOnlyNotes,
+    private val meaning: Meaning? = null,
+    private val decider: Decider,
+) {
 
     suspend fun run(
         message: String,
@@ -28,13 +33,21 @@ class Agent(private val model: ChatModel, private val notes: AppendOnlyNotes, pr
         onCard: (Card) -> Unit,
         onText: (String) -> Unit,
     ): String {
-        val context = Prompt.user(message, now, events, notes.all(), notes.get(WithInstructions.ID)?.body.orEmpty())
+        val all = notes.all()
+        val alike = if (meaning == null) emptyList() else Similar.notes(message, Similar.lines(all), meaning)
+        val context = Prompt.user(message, now, events, all, notes.get(WithInstructions.ID)?.body.orEmpty(), alike)
         val kind = Decision.kind(decider.decide(context), message)
         onKind(kind)
         var added = 0
         var proposals = 0
-        val tools = NoteTools(notes, message, now.toLocalDate(), pending, newId, recording, kind) {
-            if (it is Card.Added) added++ else proposals++
+        val duplicates = mutableListOf<Card.Duplicate>()
+        val tools = NoteTools(notes, message, now.toLocalDate(), pending, newId, recording, kind, meaning) {
+            when (it) {
+                is Card.Added -> added++
+                is Card.Duplicate -> duplicates += it
+                is Card.Proposal -> proposals++
+                else -> Unit
+            }
             onCard(it)
         }
         var reply = model.sendUser(Decision.handle(kind), onText)
@@ -44,6 +57,9 @@ class Agent(private val model: ChatModel, private val notes: AppendOnlyNotes, pr
             reply = model.sendToolResults(reply.calls.map { ToolResult(it.name, tools.run(it.name, it.args)) }, onText)
         }
         val nothingDone = tools.failedToWrite && added == 0 && proposals == 0
+        if (duplicates.isNotEmpty() && added == 0 && proposals == 0) {
+            return "Already in ${duplicates.map { "\"${it.noteTitle}\"" }.distinct().joinToString(" and ")}, so nothing was added."
+        }
         // It also sometimes says "added" or "deleted" about a change that still waits for the user.
         val said = readable(reply.text.trim()).takeUnless { proposals > 0 && added == 0 && !waits.containsMatchIn(it) }
         val answer = said.orEmpty().ifEmpty {
@@ -94,14 +110,14 @@ object Prompt {
         You keep the user's personal notes through chat. The notes are stored on this phone.
 
         Each message takes two steps. In step 1 you only name its kind, with one word. In step 2 you handle it. The kinds, and what to do for each:
-        - save: new information to keep, such as a fact, plan, reminder, task, number, idea or list item, even a bare item like "milk". Save it without asking. If an existing note covers the same topic, use append_to_note. Otherwise use create_note. Keep the user's own wording and details, and never add facts they did not give. Put each item of a list on its own line.
+        - save: new information to keep, such as a fact, plan, reminder, task, number, idea or list item, even a bare item like "milk". Save it without asking. If an existing note covers the same topic, use append_to_note. Otherwise use create_note. Keep the user's own wording and details, and never add facts they did not give. Put each item of a list on its own line. If it is saved already, call the tool all the same, with every item: the app finds duplicates and tells the user.
         - question: asks for something, or to see, find or sum up notes or instructions. Answer only from the notes, and name the note. If the notes shown are not enough, use search_notes or read_note. If it is not in the notes, say so. For the instructions, list the lines of note 0.
         - change: corrects or updates something already saved, such as a new time, name or title, or an item that is done or bought. Use replace_line or rename_note, or delete_lines for an item that is finished. Do not append a second, conflicting line.
         - delete: asks to remove something saved. Use delete_lines, or delete_note for the whole note. To take only part of a line away, use replace_line.
         - rule: a lasting rule for you, about where you put things or how you answer, such as "from now on...", "this kind of thing should go in that note" or "aaj se ... mein likhna". Use add_instruction, which adds it below the others, and save nothing else. If the user asks to reorganise, combine, shorten or tidy the rules, use rewrite_instructions with a new text that still has every rule. Advice or a reminder about what the user should do, such as "always lock the back door", is not a rule for you, but save. Asking to stop, change or remove a rule is also "rule". If it changes or ends a rule in note 0, use replace_line or delete_lines with note_id 0 instead.
         - chat: a greeting, thanks or small talk. Just reply.
         - several: clearly more than one of these in one message. Handle each part.
-        Examples: "meeting kab hai?" question. "meeting ab 7 baje hai" change. "eggs hata do" delete. "got the eggs" change. "movie names go in Watchlist" rule. "forget the rule about movies" rule. "tidy up my rules" rule. "meeting moved to 8, and add that Ravi is coming" several.
+        Examples: "meeting kab hai?" question. "meeting ab 7 baje hai" change. "eggs hata do" delete. "got the eggs" or "eggs aa gaye" change. "eggs lana hai" or "buy eggs" save, also when eggs are on the list already. "movie names go in Watchlist" rule. "forget the rule about movies" rule. "tidy up my rules" rule. "meeting moved to 8, and add that Ravi is coming" several.
 
         Rules:
         - Changes and deletions are never done by you. The tool shows the user a confirmation. Afterwards say in one sentence what is waiting for their confirmation. Never say it is done.
@@ -121,9 +137,10 @@ object Prompt {
 
     fun user(
         message: String, now: LocalDateTime, events: List<String>, notes: List<Note>, instructions: String,
+        alike: List<Note> = emptyList(),
     ): String = buildString {
         append("Now: ${now.format(clock)}\n")
-        val hits = NoteSearch.search(notes, message, 4)
+        val hits = (alike + NoteSearch.search(notes, message, 4)).distinct().take(4)
         if (notes.isEmpty()) append("There are no notes yet.\n")
         if (hits.isNotEmpty()) append("Notes that may be relevant:\n${NoteFormat.block(hits, 1800)}\n")
         // A note that an instruction names must always be in view, or the model would start a second one.

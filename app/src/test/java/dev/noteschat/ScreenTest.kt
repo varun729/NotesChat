@@ -12,7 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -307,6 +307,31 @@ class ScreenTest {
         assertEquals(old, controller.instructions.value)
         controller.confirm(message.id, "p")
         compose.waitUntil(10_000) { controller.instructions.value == new }
+    }
+
+    @Test fun `duplicate and similar cards survive a restart and do only what is tapped`() {
+        val db = NotesDb(context)
+        val shopping = db.create("Shopping list", "milk\neggs")
+        val dentist = db.create("Dentist", "Friday 1 January at 4 pm")
+        val new = db.create("Dentist visit", "Dentist is on 1 January at 5 pm")
+        val message = db.insertMessage(false, "Saved.")
+        db.updateMessage(message.copy(cards = listOf(
+            Card.Duplicate("d", shopping.id, "Shopping list", "milk"),
+            Card.Similar("s", dentist.id, "Dentist", LineRef(1, "Friday 1 January at 4 pm"), new.id, "Dentist is on 1 January at 5 pm"),
+        )))
+        val controller = ChatController(context)
+        compose.setContent { NotesChatUi(controller) }
+        waitFor("Similar to a line in Dentist")
+        shot("13-similar")
+        controller.send("yes")
+        waitFor("Please use the buttons above")
+        assertEquals(3, NotesDb(context).all().size)
+        compose.onNodeWithText("Replace").performClick()
+        waitFor("Replaced")
+        compose.onNodeWithText("Add it again").performClick()
+        waitFor("Added again")
+        val notes = NotesDb(context).all().associate { it.title to it.body }
+        assertEquals(mapOf("Shopping list" to "milk\neggs\nmilk", "Dentist" to "Dentist is on 1 January at 5 pm"), notes)
     }
 
     /** The file and key names were set in version 0.2. Renaming them would lose the instructions in an update. */

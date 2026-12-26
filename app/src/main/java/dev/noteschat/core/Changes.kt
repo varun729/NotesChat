@@ -62,6 +62,26 @@ sealed interface Card {
         val status: ProposalStatus = ProposalStatus.PENDING,
     ) : Card
 
+    /** Text that was not added, because note [noteId] has it already. The user can add it again. */
+    data class Duplicate(
+        override val id: String,
+        val noteId: Long,
+        val noteTitle: String,
+        val text: String,
+        val status: ProposalStatus = ProposalStatus.PENDING,
+    ) : Card
+
+    /** New text [new] was saved in note [newNoteId], and [old] is much like it. The user can let it replace [old]. */
+    data class Similar(
+        override val id: String,
+        val noteId: Long,
+        val noteTitle: String,
+        val old: LineRef,
+        val newNoteId: Long,
+        val new: String,
+        val status: ProposalStatus = ProposalStatus.PENDING,
+    ) : Card
+
     /** Recordings that no note uses any more. Their files stay until the user answers this card. */
     data class Recording(
         override val id: String,
@@ -111,6 +131,26 @@ class ChangeApplier(private val notes: EditableNotes) {
         val at = starts.singleOrNull() ?: return false
         val kept = lines.subList(0, at) + lines.subList(at + added.size, lines.size)
         return notes.replaceIfUnchanged(note, note.title, kept.joinToString("\n"))
+    }
+
+    /**
+     * Lets the new text of [card] replace the old line. It ends up in the note that had the old line, and a
+     * note that was only made for the new text goes away. Returns false if either text has changed since.
+     */
+    fun replaceOld(card: Card.Similar): Boolean {
+        val target = notes.get(card.noteId) ?: return false
+        val source = notes.get(card.newNoteId) ?: return false
+        val at = locate(target.lines, card.old) ?: return false
+        val new = card.new.split("\n")
+        val from = (0..source.lines.size - new.size).filter { source.lines.subList(it, it + new.size) == new }.lastOrNull() ?: return false
+        if (target.id == source.id) {
+            return notes.replaceIfUnchanged(target, target.title, target.lines.filterIndexed { i, _ -> i != at }.joinToString("\n"))
+        }
+        val lines = target.lines.toMutableList().apply { set(at, card.new) }
+        if (!notes.replaceIfUnchanged(target, target.title, lines.joinToString("\n"))) return false
+        val rest = (source.lines.subList(0, from) + source.lines.subList(from + new.size, source.lines.size)).joinToString("\n")
+        if (rest.isBlank()) notes.deleteIfUnchanged(source) else notes.replaceIfUnchanged(source, source.title, rest)
+        return true
     }
 
     /** Same position and text, or else the one line with that text. Never a guess. */

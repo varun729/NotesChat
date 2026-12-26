@@ -15,6 +15,7 @@ import dev.noteschat.core.Kind
 import dev.noteschat.core.Note
 import dev.noteschat.core.ProposalStatus
 import dev.noteschat.core.Recordings
+import dev.noteschat.core.Similar
 import dev.noteschat.core.Speech
 import dev.noteschat.core.VaultNotes
 import dev.noteschat.core.WithInstructions
@@ -22,7 +23,9 @@ import dev.noteschat.core.describe
 import dev.noteschat.data.ChatMessage
 import dev.noteschat.data.NotesDb
 import dev.noteschat.llm.GemmaEngine
+import dev.noteschat.llm.MeaningEngine
 import dev.noteschat.llm.ModelFile
+import dev.noteschat.llm.VectorStore
 import dev.noteschat.llm.Player
 import dev.noteschat.llm.Recorder
 import java.io.File
@@ -87,7 +90,14 @@ class ChatController(private val context: Context) {
     val vault: StateFlow<String?> = _vault.asStateFlow()
     @Volatile private var store: EditableNotes = openStore()
     @Volatile private var recordings: Recordings = openRecordings()
-    private val modelFile = ModelFile(context)
+    private val modelFile = ModelFile.gemma(context)
+    private val meaningFile = ModelFile.meaning(context)
+    val modelSize get() = modelFile.size
+    val meaningSize get() = meaningFile.size
+    @Volatile private var meaning: MeaningEngine? = null
+    private val vectors by lazy { VectorStore(context) }
+    private var meaningJob: Job? = null
+    private val indexLock = Mutex()
 
     /** Held while the engine is loading, answering or closing. */
     private val engineLock = Mutex()
@@ -107,6 +117,12 @@ class ChatController(private val context: Context) {
     val notes: StateFlow<List<Note>> = _notes.asStateFlow()
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+    private val _meaningState = MutableStateFlow<ModelState>(ModelState.Checking)
+
+    /** The small model that finds lines with a similar meaning. The app works without it. */
+    val meaningState: StateFlow<ModelState> = _meaningState.asStateFlow()
+    private val _offerMeaning = MutableStateFlow(settings.getBoolean(OFFER_MEANING, true))
+    val offerMeaning: StateFlow<Boolean> = _offerMeaning.asStateFlow()
     private val _kind = MutableStateFlow<Kind?>(null)
 
     /** What the message being answered was understood as. Null until that is decided. */
@@ -166,6 +182,7 @@ class ChatController(private val context: Context) {
         releaseJob?.cancel()
         scope.launch { refreshNotes() } // The vault may have been edited in Obsidian.
         if (engine == null && modelJob?.isActive != true) modelJob = scope.launch { prepareModel() }
+        if (meaning == null && meaningJob?.isActive != true) meaningJob = scope.launch { prepareMeaning() }
     }
 
     /** The model occupies several gigabytes, so give them back once the app has been unused for a while. */
@@ -189,6 +206,9 @@ class ChatController(private val context: Context) {
                 engine = null
                 _model.value = ModelState.Checking
                 current.close()
+                val similar = meaning
+                meaning = null
+                similar?.close()
             }
         }
     }
@@ -196,6 +216,7 @@ class ChatController(private val context: Context) {
     @Synchronized
     fun download(allowMobileData: Boolean) {
         if (modelJob?.isActive == true) return
+        downloadMeaning(allowMobileData)
         modelJob = scope.launch {
             try {
                 modelFile.start(allowMobileData)
@@ -213,6 +234,65 @@ class ChatController(private val context: Context) {
         modelJob = scope.launch {
             modelFile.cancel()
             _model.value = ModelState.Missing()
+        }
+    }
+
+    @Synchronized
+    fun downloadMeaning(allowMobileData: Boolean) {
+        if (meaning != null || _meaningState.value is ModelState.Downloading) return
+        meaningJob?.cancel()
+        meaningJob = scope.launch {
+            try {
+                if (!meaningFile.isReady) meaningFile.start(allowMobileData)
+            } catch (e: Exception) {
+                _meaningState.value = ModelState.Missing(e.message)
+                return@launch
+            }
+            prepareMeaning()
+        }
+    }
+
+    fun declineMeaning() {
+        settings.edit().putBoolean(OFFER_MEANING, false).apply()
+        _offerMeaning.value = false
+    }
+
+    private suspend fun prepareMeaning() {
+        while (true) {
+            val status = try {
+                meaningFile.poll()
+            } catch (e: IllegalStateException) {
+                ModelFile.Status.Failed(e.message ?: "Phone storage is not available")
+            }
+            when (status) {
+                ModelFile.Status.Done -> break
+                ModelFile.Status.None -> return _meaningState.emit(ModelState.Missing())
+                is ModelFile.Status.Failed -> return _meaningState.emit(ModelState.Missing(status.message))
+                is ModelFile.Status.Running -> _meaningState.value = ModelState.Downloading(status.bytes, status.note)
+            }
+            delay(1000)
+        }
+        _meaningState.value = try {
+            meaning = MeaningEngine(meaningFile.file.path, vectors)
+            ModelState.Ready
+        } catch (e: Throwable) {
+            Log.e(TAG, "Similar meanings are not available", e)
+            ModelState.Failed(e.message ?: "Unknown error")
+        }
+        index()
+    }
+
+    /** Brings the vectors up to date with the notes, in the background. */
+    private fun index() {
+        val current = meaning ?: return
+        scope.launch {
+            indexLock.withLock {
+                try {
+                    current.index(Similar.lines(store.all()).map { it.text }) { meaning === current }
+                } catch (e: Exception) {
+                    Log.w(TAG, "The notes were not indexed", e)
+                }
+            }
         }
     }
 
@@ -436,7 +516,7 @@ class ChatController(private val context: Context) {
                 currentInstructions = _instructions.value,
             )
             _kind.value = null
-            Agent(gemma, store, decider = gemma).run(
+            Agent(gemma, store, meaning, decider = gemma).run(
                 message = text,
                 now = LocalDateTime.now(),
                 events = heard,
@@ -470,6 +550,10 @@ class ChatController(private val context: Context) {
         val last = earlier.lastOrNull()?.takeIf { !it.fromUser } ?: return false
         val waiting = last.cards.filterIsInstance<Card.Proposal>().filter { it.status == ProposalStatus.PENDING }
         if (waiting.isEmpty()) {
+            if (last.cards.any { it is Card.Similar && it.status == ProposalStatus.PENDING }) {
+                add(db.insertMessage(false, "Please use the buttons above, so that the right line is replaced."))
+                return true
+            }
             val asked = earlier.takeLast(3).any { m -> m.cards.any { it is Card.Recording && it.status == ProposalStatus.PENDING } }
             if (asked) add(db.insertMessage(false, "Please use the buttons on the recording above, so that it is not deleted by mistake."))
             return asked
@@ -567,6 +651,36 @@ class ChatController(private val context: Context) {
         }
     }
 
+    /** Adds text that was left out because it is saved already. */
+    fun addAgain(messageId: Long, cardId: String) = answerCard<Card.Duplicate>(messageId, cardId) { card ->
+        if (card.status != ProposalStatus.PENDING) card
+        else card.copy(status = if (store.append(card.noteId, card.text) != null) ProposalStatus.APPLIED else ProposalStatus.OUTDATED)
+    }
+
+    /** The user's answer about an older line that is much like new text. Only this can remove the older line. */
+    fun answerSimilar(messageId: Long, cardId: String, replace: Boolean) = answerCard<Card.Similar>(messageId, cardId) { card ->
+        when {
+            card.status != ProposalStatus.PENDING -> card
+            !replace -> card.copy(status = ProposalStatus.DECLINED)
+            ChangeApplier(store).replaceOld(card) -> {
+                synchronized(events) { events += "The user replaced \"${card.old.text.take(120)}\" in note ${card.noteId} (${card.noteTitle}) with the new text" }
+                card.copy(status = ProposalStatus.APPLIED)
+            }
+            else -> card.copy(status = ProposalStatus.OUTDATED)
+        }
+    }
+
+    private inline fun <reified T : Card> answerCard(messageId: Long, cardId: String, crossinline answer: (T) -> Card) {
+        scope.launch {
+            try {
+                edit(messageId) { m -> m.copy(cards = m.cards.map { if (it is T && it.id == cardId) answer(it) else it }) }
+            } catch (e: IOException) {
+                Log.w(TAG, "The note was not changed", e)
+            }
+            refreshNotes()
+        }
+    }
+
     /** Clears the conversation. The notes stay. */
     fun clearChat() = startOver {}
 
@@ -648,12 +762,14 @@ class ChatController(private val context: Context) {
             Log.w(TAG, "Notes could not be read", e)
             emptyList()
         }
+        index()
     }
 
     private companion object {
         const val TAG = "ChatController"
         const val VAULT = "vault"
         const val INSTRUCTIONS = "text"
+        const val OFFER_MEANING = "offerMeaning"
         const val KEEP = "keep_recording"
         const val VOICE_NOTES = "Voice notes"
     }

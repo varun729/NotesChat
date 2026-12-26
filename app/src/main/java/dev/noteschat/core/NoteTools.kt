@@ -48,6 +48,7 @@ class NoteTools(
     /** A link to the sound of this message. It is added below the first text that goes into a note. */
     private val recording: String? = null,
     private val kind: Kind = Kind.SEVERAL,
+    private val meaning: Meaning? = null,
     private val onCard: (Card) -> Unit,
 ) {
     private val done = mutableSetOf<Pair<String, Map<String, Any?>>>()
@@ -109,19 +110,60 @@ class NoteTools(
     private fun create(title: String, text: String): Map<String, Any?> {
         val wanted = NoteSearch.tokens(title)
         notes.all().firstOrNull { wanted.isNotEmpty() && NoteSearch.tokens(it.title) == wanted }?.let { return append(it, text) }
-        val body = withRecording(expand(text))
+        val saved = Similar.lines(notes.all())
+        val fresh = withoutDuplicates(expand(text), saved, null) ?: return nothingNew()
+        val body = withRecording(fresh)
         val note = notes.create(title.oneLine().take(80), body)
         recordingUsed = true
         onCard(Card.Added(newId(), note.id, note.title, body, createdNote = true))
+        askAboutSimilar(fresh, body, note.id, saved)
         return mapOf("status" to "saved", "note_id" to note.id)
     }
 
     private fun append(note: Note, text: String): Map<String, Any?> {
-        val body = withRecording(expand(text))
+        val saved = Similar.lines(notes.all())
+        val fresh = withoutDuplicates(expand(text), saved, note.id) ?: return nothingNew()
+        val body = withRecording(fresh)
         notes.append(note.id, body) ?: fail("That note no longer exists")
         recordingUsed = true
         onCard(Card.Added(newId(), note.id, note.title, body, createdNote = false))
+        askAboutSimilar(fresh, body, note.id, saved)
         return mapOf("status" to "saved", "note_id" to note.id)
+    }
+
+    private fun nothingNew() = mapOf("status" to "Nothing was added, because the notes already have exactly this. The app has told the user where.")
+
+    /** Leaves out lines that are saved already, and shows the user which. Null if nothing is left. */
+    private fun withoutDuplicates(text: String, saved: List<Similar.Match>, target: Long?): String? {
+        val lines = text.split("\n")
+        if (lines.size > 40) return text
+        val found = lines.associateWith { Similar.exact(it, saved, target) }.filterValues { it != null }
+        val rest = lines.filter { it !in found }
+        // Taking single lines out of running text would damage it, so that is done only for lists.
+        if (found.isEmpty() || rest.any { it.isNotBlank() } && lines.any { it.length > 80 }) return text
+        found.entries.groupBy({ it.value!!.note }, { it.key }).forEach { (note, same) ->
+            onCard(Card.Duplicate(newId(), note.id, note.title, same.joinToString("\n")))
+        }
+        return rest.takeIf { it.any(String::isNotBlank) }?.joinToString("\n")?.trim('\n')
+    }
+
+    /** The new text is saved in any case. This only offers to let it replace an older line like it. */
+    private fun askAboutSimilar(fresh: String, body: String, noteId: Long, saved: List<Similar.Match>) {
+        val lines = fresh.split("\n")
+        if (lines.size > 10) return
+        val claimed = proposed.flatMap { c ->
+            when (c) {
+                is Change.ReplaceLine -> listOf(c.noteId to c.old.text)
+                is Change.DeleteLines -> c.lines.map { c.noteId to it.text }
+                else -> emptyList()
+            }
+        }.toMutableSet()
+        lines.mapNotNull { line -> Similar.find(line, saved, meaning)?.let { line to it } }.take(3).forEach { (line, match) ->
+            if (!claimed.add(match.note.id to match.line.text)) return@forEach
+            // A recording belongs to the text above it and moves with it.
+            val new = if (lines.size == 1) body else line
+            onCard(Card.Similar(newId(), match.note.id, match.note.title, match.line, noteId, new))
+        }
     }
 
     private fun withRecording(text: String) = if (recordingUsed) text else "$text\n$recording"
