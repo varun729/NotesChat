@@ -74,8 +74,8 @@ enum class LocalModel(
  * - A 4096-token context, enough for a turn, keeps the key-value cache small.
  * - Speech goes to the same model, so there is no second one to download or keep in memory. The
  *   runtime loads the audio encoder, which runs on the CPU, when it is first needed.
- * - Thinking, if it is on, is limited and only happens before a message is handled, not for the decision or after
- *   a tool. Constrained decoding keeps tool calls well formed, so none are retried.
+ * - Thinking, if it is on, is limited and kept out of the decision. After a tool
+ *   there is less of it, because with none at all the model thinks aloud in its answer. Constrained decoding keeps tool calls well formed, so none are retried.
  *
  * Not thread safe, except [stop].
  */
@@ -174,7 +174,7 @@ class GemmaEngine private constructor(
     )
 
     override suspend fun sendToolResults(results: List<ToolResult>, onText: (String) -> Unit): ModelReply =
-        send(Message.tool(Contents.of(results.map { Content.ToolResponse(it.name, it.result) })), onText)
+        send(Message.tool(Contents.of(results.map { Content.ToolResponse(it.name, it.result) })), onText, thoughts = which.thoughtTokens * 2 / 5)
 
     /**
      * A decision is only cut off by [limit]. The runtime's own responseFormat could restrict it to the

@@ -52,7 +52,7 @@ object E2e {
             fun change(test: (Change) -> Boolean) = take { it is Card.Proposal && test(it.change) }
             val ok = when (p[0]) {
                 "add" -> take { it is Card.Added && it.noteId != WithInstructions.ID && (p[1] == "*" || it.noteTitle == p[1]) && has(it.text, p[2]) }
-                "long" -> take { it is Card.Added && msg.split(". ").all { p -> p.trim('.') in it.text } }
+                "long" -> take { it is Card.Added && (1..14).all { n -> "form ${n * 37} " in it.text && "${n * 110} rupees" in it.text } }
                 "dup" -> take { it is Card.Duplicate && has(it.text, p[1]) }
                 "rep" -> change { it is Change.ReplaceLine && has(it.old.text, p[1]) && has(it.new, p[2]) && !(p[2] != "" && has(it.new, p[1])) }
                 "del" -> change { c -> c is Change.DeleteLines && c.lines.size == p.size - 1 && p.drop(1).all { w2 -> c.lines.any { has(it.text, w2) } } }
