@@ -186,7 +186,7 @@ class CoreTest {
 
     @Test fun `a failed save is never reported as done`() {
         val (_, wrong) = turn("x", call("append_to_note", "note_id" to 9, "text" to "milk"), ModelReply("Saved.", emptyList()))
-        assertEquals("Saved.\n\nNothing was saved or changed.", wrong)
+        assertTrue(wrong, wrong.endsWith(Agent.NOTHING_DONE) && !wrong.startsWith("Saved"))
         val (_, retried) = turn("x", call("append_to_note", "note_id" to 9, "text" to "milk"),
             call("create_note", "title" to "S", "text" to "milk"), ModelReply("Saved.", emptyList()))
         assertEquals("Saved.", retried)

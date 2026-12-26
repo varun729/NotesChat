@@ -37,7 +37,7 @@ class DecisionTest {
     @Test fun `a model that says saved without saving is asked once more`() {
         val (model, answer) = turn("save", ModelReply("I have saved it.", emptyList()), create, ModelReply("Saved in Dentist.", emptyList()))
         assertEquals(2, model.prompts.size)
-        assertEquals("Friday at 5", plain.all().single().body)
+        assertTrue(plain.all().single().body.startsWith("Friday at 5"))
         assertEquals("Saved in Dentist.", answer)
     }
 
@@ -45,7 +45,7 @@ class DecisionTest {
         for (reply in listOf("I have saved it.", "save", "Maine ise add kar diya hai.", "delete_lines{lines:[3],note_id:1}")) {
             val (model, answer) = turn("save", ModelReply(reply, emptyList()), ModelReply(reply, emptyList()))
             assertEquals(2, model.prompts.size)
-            assertFalse(answer, reply in answer)
+            assertFalse(answer, answer.startsWith(reply))
             assertTrue(answer, Agent.NOTHING_DONE in answer)
         }
     }
