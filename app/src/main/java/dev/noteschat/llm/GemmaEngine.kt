@@ -34,7 +34,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.buffer
 
-/** The models that can answer. Each needs its own file, and the user chooses one. */
+/** The models that can answer. Each needs its own file, and the user chooses one. The names are saved in the settings. */
 enum class LocalModel(
     val title: String,
     val room: Room,
@@ -290,8 +290,8 @@ class GemmaEngine private constructor(
             prefillPrefaceOnInit = true,
         )
 
-        /** Takes several seconds, and longer the first time, when the GPU programs are compiled. */
-        fun load(which: LocalModel, modelPath: String, instructions: String): GemmaEngine {
+        /** Takes several seconds, and longer the first time, when the GPU programs are compiled. With [forSpeech], only [transcribe] is made ready. */
+        fun load(which: LocalModel, modelPath: String, instructions: String, forSpeech: Boolean = false): GemmaEngine {
             val engine = Engine(
                 EngineConfig(
                     modelPath = modelPath,
@@ -304,7 +304,7 @@ class GemmaEngine private constructor(
             try {
                 engine.initialize()
                 ExperimentalFlags.enableConversationConstrainedDecoding = true
-                val base = engine.createConversation(conversationConfig(instructions, which))
+                val base = if (forSpeech) null else engine.createConversation(conversationConfig(instructions, which))
                 return GemmaEngine(engine, which, base, instructions)
             } catch (e: Throwable) {
                 if (engine.isInitialized()) runCatching { engine.close() }

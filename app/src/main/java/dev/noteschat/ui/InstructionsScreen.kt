@@ -73,7 +73,7 @@ private fun Instructions(
                 .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Gemma follows these in every message.", color = colors.onSurfaceVariant)
+            Text("The model follows these in every message.", color = colors.onSurfaceVariant)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (saved.isEmpty()) Text("No rules yet. Add the first one below.")
                 saved.lines().filter { it.isNotEmpty() }.forEach { SelectionContainer { Text(it) } }

@@ -63,6 +63,7 @@ import dev.noteschat.core.ProposalStatus
 import dev.noteschat.core.Recordings
 import dev.noteschat.core.WithInstructions
 import dev.noteschat.data.ChatMessage
+import dev.noteschat.llm.LocalModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +83,10 @@ fun ChatScreen(
     var menu by remember { mutableStateOf(false) }
     var askClear by remember { mutableStateOf(false) }
     val vaultOpen by controller.vaultOpen.collectAsState()
+    val which by controller.which.collectAsState()
+    val notice by controller.modelNotice.collectAsState()
+    var showModel by rememberSaveable { mutableStateOf(false) }
+    if (showModel) ModelDialog(controller) { showModel = false }
     var showVault by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -135,6 +140,14 @@ fun ChatScreen(
                             },
                         )
                         DropdownMenuItem(
+                            text = { Text("Model: ${which.title}") },
+                            enabled = !busy,
+                            onClick = {
+                                menu = false
+                                showModel = true
+                            },
+                        )
+                        DropdownMenuItem(
                             text = { Text("Clear chat") },
                             enabled = messages.isNotEmpty() && !busy,
                             onClick = {
@@ -155,6 +168,7 @@ fun ChatScreen(
                 else -> {
                     Messages(messages, busy, controller, onOpenNote, Modifier.weight(1f).fillMaxWidth())
                     ModelLine(state, onRetry = controller::onForeground)
+                    notice?.let { NoticeLine(it, controller::dismissModelNotice) }
                     LeftNotesLine(controller, busy)
                     if (state is ModelState.Ready) MeaningLine(controller)
                     Composer(state is ModelState.Ready, busy, controller)
@@ -183,14 +197,15 @@ fun ChatScreen(
 @Composable
 private fun Setup(state: ModelState, controller: ChatController, modifier: Modifier) {
     var mobileData by rememberSaveable { mutableStateOf(false) }
+    val which by controller.which.collectAsState()
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("Your notes stay on this phone", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Gemma 4 E4B reads and files your notes here, with no server involved. " +
-                "It is a one-time 3.7 GB download, and 165 MB for a small model that spots similar notes. After that the app works offline.",
+            "${which.title} reads and files your notes here, with no server involved. " +
+                "It is a one-time ${"%.1f".format(controller.modelSize / 1e9)} GB download, and 165 MB for a small model that spots similar notes. After that the app works offline.",
         )
         if (controller.hasLowMemory) {
             Text(
@@ -212,6 +227,7 @@ private fun Setup(state: ModelState, controller: ChatController, modifier: Modif
                 Switch(checked = mobileData, onCheckedChange = { mobileData = it })
             }
             Button(onClick = { controller.download(mobileData) }) { Text("Download model") }
+            if (which != LocalModel.GEMMA) TextButton(onClick = { controller.useModel(LocalModel.GEMMA) }) { Text("Use ${LocalModel.GEMMA.title} instead") }
         }
     }
 }
@@ -239,6 +255,14 @@ private fun ModelLine(state: ModelState, onRetry: () -> Unit) {
             TextButton(onClick = onRetry) { Text("Try again") }
         }
         else -> Unit
+    }
+}
+
+@Composable
+private fun NoticeLine(text: String, onDismiss: () -> Unit) {
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = onDismiss) { Text("OK") }
     }
 }
 

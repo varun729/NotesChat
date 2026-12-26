@@ -76,4 +76,18 @@ class DecisionTest {
         turn("???", create)
         assertFalse(plain.all().isEmpty())
     }
+
+    /** A context of 2048 tokens must hold the prompt, the tools, a turn and its answer. */
+    @Test fun `the short prompt names every kind and tool, and is much shorter`() {
+        val short = Prompt.system("", Room.SMALL)
+        for (kind in Kind.entries) assertTrue(kind.word, "- ${kind.word}:" in short)
+        fun names(specs: List<String>) = specs.map { it.substringAfter("\"name\":\"").substringBefore('"') }
+        assertEquals(names(ToolSpecs.all), names(ToolSpecs.short))
+        val used = short.length + ToolSpecs.short.sumOf { it.length }
+        assertTrue("$used", used < 0.65 * (Prompt.system("").length + ToolSpecs.all.sumOf { it.length }))
+        val notes = List(30) { Note(it + 1L, "Trip $it", "hotel ".repeat(400), 0) }
+        val turn = Prompt.user("hotel " + "x".repeat(3000), java.time.LocalDateTime.of(2026, 12, 25, 13, 0), emptyList(), notes, "", room = Room.SMALL)
+        assertTrue("${turn.length}", turn.length < 2300)
+        assertTrue(NoteTools.MESSAGE_TOKEN in turn)
+    }
 }

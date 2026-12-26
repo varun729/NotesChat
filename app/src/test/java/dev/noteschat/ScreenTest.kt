@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -29,6 +30,7 @@ import dev.noteschat.core.LineRef
 import dev.noteschat.core.Meaning
 import dev.noteschat.core.VaultNotes
 import dev.noteschat.data.NotesDb
+import dev.noteschat.llm.LocalModel
 import dev.noteschat.llm.Player
 import dev.noteschat.ui.AppTheme
 import dev.noteschat.ui.InputBar
@@ -113,6 +115,31 @@ class ScreenTest {
         compose.setContent { NotesChatUi(controller) }
         waitFor("Download model")
         shot("1-setup")
+    }
+
+    @Test fun `another model can be chosen, and Gemma comes back`() {
+        val controller = ChatController(context).also { it.onForeground() }
+        compose.setContent { NotesChatUi(controller) }
+        waitFor("Download model")
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Model: Gemma 4 E4B").performClick()
+        waitFor("By NVIDIA, experimental")
+        compose.onNodeWithText("Nemotron 3.5 Bolt E4B").performClick()
+        waitFor("It is a one-time 4.4 GB download")
+        assertEquals(LocalModel.BOLT, ChatController(context).which.value)
+        shot("17-bolt")
+        compose.onNodeWithText("Use Gemma 4 E4B instead").performScrollTo().performClick()
+        waitFor("It is a one-time 3.7 GB download")
+        assertEquals(LocalModel.GEMMA, ChatController(context).which.value)
+    }
+
+    @Test fun `after a crash with the other model, the app starts with Gemma`() {
+        context.getSharedPreferences("notes", Context.MODE_PRIVATE).edit().putString("model", "BOLT").putBoolean("trying", true).commit()
+        val controller = ChatController(context)
+        assertEquals(LocalModel.GEMMA, controller.which.value)
+        assertEquals(true, controller.modelNotice.value!!.contains("back to Gemma"))
+        assertEquals(LocalModel.GEMMA, ChatController(context).which.value)
+        assertNull(ChatController(context).modelNotice.value)
     }
 
     @Test fun `without a vault, joining notes and undoing it work in the app`() {

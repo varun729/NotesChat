@@ -9,9 +9,9 @@ import dev.noteschat.core.Card
 import dev.noteschat.core.Change
 import dev.noteschat.core.ChangeApplier
 import dev.noteschat.core.Confirmation
+import dev.noteschat.core.Consolidation
 import dev.noteschat.core.EditableNotes
 import dev.noteschat.core.InstructionStore
-import dev.noteschat.core.Consolidation
 import dev.noteschat.core.Kind
 import dev.noteschat.core.Names
 import dev.noteschat.core.Note
@@ -28,9 +28,9 @@ import dev.noteschat.llm.GemmaEngine
 import dev.noteschat.llm.LocalModel
 import dev.noteschat.llm.MeaningEngine
 import dev.noteschat.llm.ModelFile
-import dev.noteschat.llm.VectorStore
 import dev.noteschat.llm.Player
 import dev.noteschat.llm.Recorder
+import dev.noteschat.llm.VectorStore
 import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
@@ -41,7 +41,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -103,7 +105,14 @@ class ChatController(private val context: Context) {
     val leftNotes: StateFlow<Int> = _leftNotes.asStateFlow()
     @Volatile private var store: EditableNotes = openStore()
     @Volatile private var recordings: Recordings = openRecordings()
-    private val modelFile = ModelFile.of(LocalModel.GEMMA, context)
+    private val modelFiles = LocalModel.entries.associateWith { ModelFile.of(it, context) }
+    private val _which = MutableStateFlow(savedModel())
+
+    /** The model that answers. */
+    val which: StateFlow<LocalModel> = _which.asStateFlow()
+    private val modelFile get() = modelFiles.getValue(_which.value)
+    private val _modelNotice = MutableStateFlow<String?>(null)
+    val modelNotice: StateFlow<String?> = _modelNotice.asStateFlow()
     private val meaningFile = ModelFile.meaning(context)
     val modelSize get() = modelFile.size
     val meaningSize get() = meaningFile.size
@@ -115,6 +124,9 @@ class ChatController(private val context: Context) {
     /** Held while the engine is loading, answering or closing. */
     private val engineLock = Mutex()
     @Volatile private var engine: GemmaEngine? = null
+
+    /** Gemma while it writes down speech for a model that can't hear. */
+    @Volatile private var listener: GemmaEngine? = null
     private var modelJob: Job? = null
     private var releaseJob: Job? = null
     @Volatile private var foreground = false
@@ -174,6 +186,10 @@ class ChatController(private val context: Context) {
     private val historyLoaded = scope.launch { synchronized(_messages) { _messages.value = db.messages(300) } }
 
     init {
+        if (settings.getBoolean(TRYING, false)) {
+            settings.edit().remove(TRYING).putString(MODEL, LocalModel.GEMMA.name).commit()
+            _modelNotice.value = "The app closed while ${LocalModel.BOLT.title} was working, so it is back to ${LocalModel.GEMMA.title}."
+        }
         scope.launch { countLeft() }
         // Version 0.9 kept old texts here. Undoing now works from the vault's trash.
         File(context.filesDir, "undo").deleteRecursively()
@@ -206,6 +222,7 @@ class ChatController(private val context: Context) {
     @Synchronized
     fun onBackground() {
         foreground = false
+        trying(false) // From here on, the app being closed says nothing about the model.
         recorder.stop()
         player.stop()
         releaseJob?.cancel()
@@ -332,19 +349,71 @@ class ChatController(private val context: Context) {
             if (engine != null) return
             _model.value = ModelState.Loading
             _model.value = try {
-                engine = GemmaEngine.load(LocalModel.GEMMA, modelFile.file.path, _instructions.value)
+                trying(foreground)
+                engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value)
+                trying(false)
                 ModelState.Ready
             } catch (e: Throwable) { // Includes a missing native library.
                 Log.e(TAG, "Model did not load", e)
+                trying(false)
                 ModelState.Failed(e.message ?: "Unknown error")
             }
         }
+    }
+
+    /** If the app crashes while this is set, it starts with Gemma again, so that it can't get stuck in crashes. */
+    private fun trying(on: Boolean) {
+        if (_which.value != LocalModel.GEMMA && settings.getBoolean(TRYING, false) != on) settings.edit().putBoolean(TRYING, on).commit()
+    }
+
+    private fun savedModel(): LocalModel =
+        if (settings.getBoolean(TRYING, false)) LocalModel.GEMMA
+        else LocalModel.entries.find { it.name == settings.getString(MODEL, null) } ?: LocalModel.GEMMA
+
+    fun sizeOf(model: LocalModel) = modelFiles.getValue(model).size
+
+    fun isDownloaded(model: LocalModel) = runCatching { modelFiles.getValue(model).isReady }.getOrDefault(false)
+
+    /** Answers with [model] from now on. If it is not on the phone yet, the download screen comes next. */
+    fun useModel(model: LocalModel) {
+        if (model == _which.value || !_busy.compareAndSet(false, true)) return
+        val before = modelJob
+        scope.launch {
+            try {
+                before?.cancelAndJoin()
+                engineLock.withLock {
+                    engine?.close()
+                    engine = null
+                    settings.edit().putString(MODEL, model.name).remove(TRYING).commit()
+                    _which.value = model
+                    _model.value = ModelState.Checking
+                    _modelNotice.value = null
+                    _speed.value = null
+                }
+            } finally {
+                _busy.value = false
+            }
+            onForeground()
+        }
+    }
+
+    /** Frees the storage of a model that is not in use. It can be downloaded again. */
+    fun deleteModel(model: LocalModel) {
+        if (model != _which.value) scope.launch { runCatching { modelFiles.getValue(model).delete() } }
+    }
+
+    fun dismissModelNotice() {
+        _modelNotice.value = null
     }
 
     // Speech
 
     /** Records and writes down speech. The result only goes to the input box, where the user checks and sends it. */
     fun listen() {
+        if (!_which.value.hears && !isDownloaded(LocalModel.GEMMA)) {
+            _voiceProblem.value = "${_which.value.title} can't hear. Speech needs ${LocalModel.GEMMA.title}, which is not on this phone. Choose it under Model in the menu to download it."
+            return
+        }
         if (engine == null || !_busy.compareAndSet(false, true)) return
         discardSpeech = false
         player.stop()
@@ -368,7 +437,7 @@ class ChatController(private val context: Context) {
                     _recording.value = file
                 }
                 _voice.value = VoiceState.Writing
-                val text = if (Speech.isSilent(sound)) "" else engineLock.withLock { engine?.transcribe(sound, knownNames()) }.orEmpty()
+                val text = if (Speech.isSilent(sound)) "" else engineLock.withLock { writeDown(sound) }
                 if (discardSpeech) return@launch // A recording already stored stays, until the user removes it.
                 if (text.isEmpty()) _voiceProblem.value =
                     if (kept) "No speech was heard, but you can still save the recording." else "No speech was heard. Try again closer to the phone."
@@ -385,12 +454,37 @@ class ChatController(private val context: Context) {
         }
     }
 
+    /** If the model in use can't hear, Gemma takes its place in memory for this, because both do not fit. */
+    private suspend fun writeDown(sound: ShortArray): String {
+        val current = engine ?: return ""
+        if (current.which.hears) return current.transcribe(sound, knownNames())
+        engine = null
+        current.close()
+        try {
+            val gemma = GemmaEngine.load(LocalModel.GEMMA, modelFiles.getValue(LocalModel.GEMMA).file.path, "", forSpeech = true)
+            listener = gemma
+            return if (discardSpeech) "" else gemma.transcribe(sound, knownNames())
+        } finally {
+            listener?.close()
+            listener = null
+            withContext(NonCancellable) {
+                try {
+                    engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value)
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Model did not load again after speech", e)
+                    _model.value = ModelState.Failed(e.message ?: "Unknown error")
+                }
+            }
+        }
+    }
+
     fun finishListening() = recorder.stop()
 
     /** Stops listening or writing down. Never deletes a recording that is already stored. */
     fun cancelListening() {
         discardSpeech = true
         recorder.stop()
+        listener?.stop()
         engine?.stop()
     }
 
@@ -649,6 +743,7 @@ class ChatController(private val context: Context) {
                 currentInstructions = _instructions.value,
             )
             _kind.value = null
+            trying(foreground)
             Agent(gemma, store, meaning, decider = gemma, room = gemma.which.room).run(
                 message = text,
                 now = LocalDateTime.now(),
@@ -674,6 +769,7 @@ class ChatController(private val context: Context) {
             gemma.reset()
             "Something went wrong: ${e.message}"
         }
+        trying(false)
         edit(reply.id) { it.copy(text = final) }
     }
 
@@ -968,6 +1064,8 @@ class ChatController(private val context: Context) {
 
     private companion object {
         const val TAG = "ChatController"
+        const val MODEL = "model"
+        const val TRYING = "trying"
         const val VAULT = "vault"
         const val INSTRUCTIONS = "text"
         const val NAMES = "names"
