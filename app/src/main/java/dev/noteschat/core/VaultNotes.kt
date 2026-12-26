@@ -79,6 +79,24 @@ class VaultNotes(private val root: File, private val ids: PathIds) : EditableNot
         return File(root, path).renameTo(free(trash, expected.title))
     }
 
+    /** The copy in the .trash folder stays. */
+    @Synchronized
+    override fun restore(note: Note): Boolean {
+        val path = ids.pathOf(note.id) ?: return false
+        val file = File(root, path)
+        if (file.exists()) return false
+        file.parentFile?.mkdirs()
+        write(file, note.body + "\n")
+        return true
+    }
+
+    /** Also looks into canvases, which refer to notes by file name. */
+    @Synchronized
+    override fun linked(): Set<String> = super.linked() + root.walkTopDown()
+        .onEnter { it == root || !it.name.startsWith(".") }
+        .filter { it.isFile && it.extension.lowercase() in setOf("canvas", "base") && it.length() <= MAX_BYTES }
+        .flatMap { file -> Regex("\"file\"\\s*:\\s*\"([^\"]+)\\.md\"").findAll(file.readText()).map { it.groupValues[1].substringAfterLast('/').lowercase() } }
+
     private fun load(path: String, fresh: Boolean = false): Read? {
         val file = File(root, path)
         if (!file.isFile) return null
@@ -92,7 +110,7 @@ class VaultNotes(private val root: File, private val ids: PathIds) : EditableNot
         }
         val crlf = raw.contains("\r\n")
         val text = if (crlf) raw.replace("\r\n", "\n") else raw
-        val note = Note(ids.idOf(path), file.nameWithoutExtension, text.removeSuffix("\n"), time)
+        val note = Note(ids.idOf(path), file.nameWithoutExtension, text.removeSuffix("\n"), time, File(path).parent.orEmpty())
         return Read(note, size, crlf, text.endsWith("\n")).also { cache[path] = it }
     }
 

@@ -27,6 +27,8 @@ class FakeNotes : EditableNotes {
         return true
     }
 
+    override fun restore(note: Note): Boolean = map.putIfAbsent(note.id, note) == null
+
     override fun deleteIfUnchanged(expected: Note): Boolean {
         val n = map[expected.id] ?: return false
         if (n.title != expected.title || n.body != expected.body) return false

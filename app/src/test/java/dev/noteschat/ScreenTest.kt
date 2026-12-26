@@ -23,6 +23,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import dev.noteschat.core.Card
 import dev.noteschat.core.Change
+import dev.noteschat.core.Consolidation
 import dev.noteschat.core.Speech
 import dev.noteschat.core.LineRef
 import dev.noteschat.data.NotesDb
@@ -332,6 +333,34 @@ class ScreenTest {
         waitFor("Added again")
         val notes = NotesDb(context).all().associate { it.title to it.body }
         assertEquals(mapOf("Shopping list" to "milk\neggs\nmilk", "Dentist" to "Dentist is on 1 January at 5 pm"), notes)
+    }
+
+    @Test fun `a plan changes nothing until it is confirmed, joins only what is chosen, and can be undone`() {
+        val db = NotesDb(context)
+        val dentist = db.create("Dentist", "Friday 4 pm")
+        val tooth = db.create("Tooth", "Ask about fees")
+        val car = db.create("Car", "Tyres 33 psi")
+        val service = db.create("Car service", "12 January")
+        val groups = listOf(Consolidation.Group(dentist, listOf(tooth)), Consolidation.Group(car, listOf(service)))
+        val message = db.insertMessage(false, Consolidation.summary(12, groups, vault = true))
+        db.updateMessage(message.copy(cards = listOf(Card.Plan("p", groups.map(Consolidation::planned)))))
+        fun state() = NotesDb(context).all().associate { it.title to it.body }
+        val start = state()
+        val controller = ChatController(context)
+        compose.setContent { NotesChatUi(controller) }
+        waitFor("Join all")
+        shot("15-plan")
+        controller.send("yes")
+        waitFor("Please use the buttons under the plan")
+        assertEquals(start, state())
+        controller.choosePlanGroup(message.id, "p", 1, false)
+        waitFor("Join 1 of 2")
+        compose.onNodeWithText("Join 1 of 2").performClick()
+        waitFor("Joined 2 notes into 1.")
+        assertEquals(mapOf("Dentist" to "Friday 4 pm\n\n## Tooth\n\nAsk about fees", "Car" to "Tyres 33 psi", "Car service" to "12 January"), state())
+        compose.onNodeWithText("Undo").performClick()
+        waitFor("Undone. All notes are as they were.")
+        assertEquals(start, state())
     }
 
     @Test fun `names are saved in the app`() {

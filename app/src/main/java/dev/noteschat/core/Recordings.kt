@@ -51,6 +51,8 @@ class Recordings(private val folder: File, private val vault: File? = null, priv
         fun fileName(now: LocalDateTime) = "Voice ${now.format(time)}.wav"
 
         /** The names of the recordings linked in [text]. */
+        fun isLink(line: String): Boolean = names(line).isNotEmpty()
+
         fun names(text: String): List<String> = link.findAll(text).map { it.groupValues[1] }.toList()
 
         /** The text with something else in place of each link. */

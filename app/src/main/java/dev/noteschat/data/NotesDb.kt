@@ -69,6 +69,16 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1)
     override fun deleteIfUnchanged(expected: Note): Boolean =
         writableDatabase.delete("notes", UNCHANGED, expected.key()) == 1
 
+    override fun restore(note: Note): Boolean {
+        val values = ContentValues().apply {
+            put("id", note.id)
+            put("title", note.title)
+            put("body", note.body)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insert("notes", null, values) != -1L
+    }
+
     // Numbers for the files of an Obsidian vault
 
     override fun idOf(path: String): Long {

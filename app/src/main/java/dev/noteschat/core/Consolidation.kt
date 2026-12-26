@@ -1,0 +1,164 @@
+package dev.noteschat.core
+
+/**
+ * Finds notes that belong together and joins them. It only makes a plan. The texts are joined word for word,
+ * never rewritten by a model, so nothing can get lost or be made up. Notes that other parts of a vault depend
+ * on are not merged away: notes that are linked to, that have properties, daily notes, templates and drawings.
+ */
+object Consolidation {
+    data class Group(val keep: Note, val merge: List<Note>)
+
+    /** What joining a group gives, and how many exact repeats were left out. */
+    data class Joined(val body: String, val repeats: Int)
+
+    private const val NEAR = 0.82
+    private const val MOST = 6
+    private const val MAX_CHARS = 20_000
+    private val date = Regex("^\\d{4}[-. ]?\\d{2}([-. ]?\\d{2})?\\b|^\\d{4}-W\\d{2}")
+    private val wikiLink = Regex("\\[\\[([^\\]|#^]+)")
+    private val markdownLink = Regex("\\]\\(<?([^)>#]+?)\\.md[)>#]")
+
+    /** The titles that [text] links to, in lower case. */
+    fun links(text: String): List<String> =
+        (wikiLink.findAll(text).map { it.groupValues[1] } + markdownLink.findAll(text).map { it.groupValues[1].replace("%20", " ") })
+            .map { it.substringAfterLast('/').removeSuffix(".md").trim().lowercase() }.toList()
+
+    /** Notes that may be part of a merge at all. */
+    fun eligible(notes: List<Note>): List<Note> = notes.filter {
+        it.body.isNotBlank() && it.body.length <= MAX_CHARS && !date.containsMatchIn(it.title) &&
+            !it.folder.contains("template", ignoreCase = true) && "excalidraw" !in it.title.lowercase() &&
+            "excalidraw-plugin" !in it.body && !it.title.equals("Voice notes", ignoreCase = true)
+    }
+
+    /** Whether something depends on this file staying where it is. It can still take in other notes. */
+    fun mustStay(note: Note, linked: Set<String>, instructions: String): Boolean =
+        note.title.lowercase() in linked || note.body.startsWith("---\n") ||
+            instructions.contains(note.title, ignoreCase = true) && note.title.length >= 3
+
+    /** Sets of notes close in meaning, within one folder. The model then decides about each set. */
+    fun candidates(notes: List<Note>, meaning: Meaning, goOn: () -> Boolean = { true }): List<List<Note>> =
+        notes.groupBy { it.folder }.values.filter { it.size > 1 }.flatMap { inFolder ->
+            val near = meaning.compare(inFolder.map(::gist), goOn)
+            if (!goOn()) return emptyList()
+            val pairs = inFolder.indices.flatMap { a -> (a + 1 until inFolder.size).map { b -> a to b } }
+                .filter { (a, b) -> near[a][b] >= NEAR || sameTitle(inFolder[a], inFolder[b]) }
+                .sortedByDescending { (a, b) -> near[a][b] }
+            val sets = mutableListOf<MutableSet<Int>>()
+            for ((a, b) in pairs) {
+                val sa = sets.find { a in it }
+                val sb = sets.find { b in it }
+                fun fits(set: Set<Int>, one: Int) = set.size < MOST && set.map { near[it][one] }.average() >= NEAR
+                when {
+                    sa == null && sb == null -> sets += mutableSetOf(a, b)
+                    sa != null && sb == null -> if (fits(sa, b)) sa += b
+                    sb != null && sa == null -> if (fits(sb, a)) sb += a
+                }
+            }
+            sets.map { set -> set.sorted().map(inFolder::get) }
+        }
+
+    private fun sameTitle(a: Note, b: Note) = a.titleWords.isNotEmpty() && a.titleWords == b.titleWords
+
+    private fun gist(note: Note) = "${note.title}: ${start(note, 300)}"
+
+    private fun start(note: Note, chars: Int): String {
+        val body = if (note.body.startsWith("---\n")) note.body.substringAfter("\n---\n", "") else note.body
+        return Recordings.describe(body, " ").lines().filter { it.isNotBlank() }.joinToString("; ") { Similar.plain(it) }.take(chars)
+    }
+
+    fun question(set: List<Note>): String = buildString {
+        append("These notes from one person may belong together:\n\n")
+        set.forEachIndexed { i, n -> append("${i + 1}. \"${n.title}\": ${start(n, 260)}\n") }
+        append("\nFirst write one line for each note with its number and its exact subject, naming the person, place, dish, project or ")
+        append("thing it is about. Then write a last line that starts with \"Together:\" and gives the numbers of the notes that have the ")
+        append("same subject, such as \"Together: 1,3\". Two lists for the same purpose, or two notes about the same trip, count as the ")
+        append("same subject. Two dishes, two people or two products do not. If there are none, write \"Together: none\".")
+    }
+
+    fun parse(answer: String, set: List<Note>): List<Note> =
+        Regex("\\d+").findAll(answer.lines().lastOrNull { it.contains("together", ignoreCase = true) }.orEmpty())
+            .mapNotNull { set.getOrNull(it.value.toInt() - 1) }.distinct().toList().takeIf { it.size > 1 }.orEmpty()
+
+    /** Chooses the note that stays: one that must, or else the longest. Null if fewer than two can be joined. */
+    fun group(chosen: List<Note>, stays: (Note) -> Boolean): Group? {
+        val fixed = chosen.filter(stays)
+        val keep = fixed.maxByOrNull { it.body.length } ?: chosen.maxByOrNull { it.body.length } ?: return null
+        val merge = (chosen - fixed.toSet() - keep).sortedBy { it.updatedAt }
+        return if (merge.isEmpty()) null else Group(keep, merge)
+    }
+
+    /** The kept note, followed by each other note under its title. Lines that would be exact repeats are left out. */
+    fun join(group: Group): Joined {
+        val seen = group.keep.lines.mapTo(HashSet(), ::same)
+        var repeats = 0
+        val body = StringBuilder(group.keep.body.trimEnd())
+        for (note in group.merge) {
+            // Inside code, tables and running text, a repeated line has its place.
+            val plain = note.lines.none { it.startsWith("```") || it.trimStart().startsWith("|") }
+            val rest = note.lines.filter { line ->
+                val repeat = plain && line.length <= 200 && NoteSearch.tokens(line).isNotEmpty() && !Recordings.isLink(line) && same(line) in seen
+                if (repeat) repeats++
+                !repeat
+            }
+            note.lines.mapTo(seen, ::same)
+            if (rest.any { it.isNotBlank() }) body.append("\n\n## ${note.title}\n\n${rest.joinToString("\n").trim('\n')}")
+        }
+        return Joined(body.toString(), repeats)
+    }
+
+    private fun same(line: String) = line.trim()
+
+    const val MOST_NOTES = 1500
+    const val MOST_SETS = 20
+
+    private val asked = Regex(
+        "(?i)\\b(consolidate|merge|combine|tidy( up)?|organi[sz]e|clean up|declutter)\\b[^.?\\n]{0,20}" +
+            "\\b((all|saare|sab|my|mere|the)( of)?( my| the| mere)?( obsidian)? notes|(my |the |entire |whole |obsidian )*vault)\\b",
+    )
+    private val somethingElse = Regex("(?i)^\\s*(add|remind|note|save|write|from now|always|likho|yaad)\\b|\\brules?\\b")
+
+    /** Whether the message asks to consolidate everything, rather than something about certain notes. */
+    fun isAskedFor(message: String): Boolean = asked.containsMatchIn(message) && !somethingElse.containsMatchIn(message)
+
+    fun mark(notes: List<Note>): Int = notes.fold(7) { h, n -> 31 * (31 * h + n.title.hashCode()) + n.body.hashCode() }
+
+    fun planned(group: Group) = PlannedGroup(
+        group.keep.id, group.keep.title, group.merge.map { it.id }, group.merge.map { it.title }, mark(listOf(group.keep) + group.merge),
+    )
+
+    /** What the user reads before deciding. */
+    fun summary(looked: Int, groups: List<Group>, vault: Boolean): String {
+        if (groups.isEmpty()) return "I looked at $looked notes and found none that clearly belong together. Nothing was changed."
+        val gone = groups.sumOf { it.merge.size }
+        val repeats = groups.sumOf { join(it).repeats }
+        return "I looked at $looked notes. ${gone + groups.size} of them could become ${groups.size}. " +
+            "Each note below takes in the others, under a heading with their old title. " +
+            "The text stays word for word" + (if (repeats > 0) ", except for $repeats exact ${if (repeats == 1) "repeat" else "repeats"}" else "") + ". " +
+            (if (vault) "The files that are no longer needed move to the vault's .trash folder. " else "") +
+            "Nothing has changed yet."
+    }
+
+    /** The state before a group was joined, so that it can be undone. */
+    data class Before(val keep: Note, val joined: String, val merged: List<Note>)
+
+    /** Joins one group. Null if any of its notes changed after the plan, and then nothing is touched. */
+    fun apply(planned: PlannedGroup, notes: EditableNotes, remember: (Before) -> Unit): Before? {
+        val keep = notes.get(planned.keep) ?: return null
+        val merge = planned.merge.map { notes.get(it) ?: return null }
+        if (mark(listOf(keep) + merge) != planned.mark) return null
+        val before = Before(keep, join(Group(keep, merge)).body, merge)
+        remember(before)
+        if (!notes.replaceIfUnchanged(keep, keep.title, before.joined)) return null
+        // A note that changes at this very moment stays. Its text is then in both places, never in none.
+        merge.forEach(notes::deleteIfUnchanged)
+        return before
+    }
+
+    /** Puts a joined group back. Returns false, and changes nothing, if the joined note was edited since. */
+    fun undo(before: Before, notes: EditableNotes): Boolean {
+        val now = notes.get(before.keep.id) ?: return false
+        if (now.body != before.joined || now.title != before.keep.title) return false
+        if (before.merged.any { notes.get(it.id) == null && !notes.restore(it) }) return false
+        return notes.replaceIfUnchanged(now, now.title, before.keep.body)
+    }
+}

@@ -204,6 +204,29 @@ class GemmaEngine private constructor(
         }.filter { it.isNotEmpty() }.joinToString(" ")
     }
 
+    /** Asks questions that have nothing to do with the chat or with each other, without any tools. */
+    suspend fun ask(questions: List<String>, onAnswer: (Int, String) -> Unit) {
+        stopped = false
+        // The runtime does not give back all memory of a conversation, so several questions share one.
+        questions.withIndex().chunked(QUESTIONS_AT_ONCE).forEach { some ->
+            engine.createConversation(
+                ConversationConfig(
+                    samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
+                    thinkingConfig = ThinkingConfig(enableThinking = false),
+                ),
+            ).use { asker ->
+                for ((i, question) in some) {
+                    if (stopped) throw CancellationException("Stopped")
+                    val text = StringBuilder()
+                    asker.sendMessageStream(Message.user(question), maxOutputToken = MAX_ANSWER_TOKENS)
+                        .buffer(Channel.UNLIMITED)
+                        .collect { text.append(it.toString()) }
+                    onAnswer(i, text.toString())
+                }
+            }
+        }
+    }
+
     /** Interrupts the running reply. The conversation must be [reset] afterwards. */
     fun stop() {
         stopped = true
@@ -235,6 +258,8 @@ class GemmaEngine private constructor(
         private const val MAX_OUTPUT_TOKENS = 768
         private const val MAX_SPEECH_TOKENS = 500
         private const val DECISION_TOKENS = 12
+        private const val QUESTIONS_AT_ONCE = 5
+        private const val MAX_ANSWER_TOKENS = 200
 
         private fun conversationConfig(instructions: String) = ConversationConfig(
             systemInstruction = Contents.of(Prompt.system(instructions)),

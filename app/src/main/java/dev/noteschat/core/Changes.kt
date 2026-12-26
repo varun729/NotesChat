@@ -42,6 +42,16 @@ sealed interface Change {
 enum class ProposalStatus { PENDING, APPLIED, DECLINED, OUTDATED }
 
 /** Something shown under an assistant message. */
+/** One note taking in others. [mark] tells whether any of them has changed since the plan was made. */
+data class PlannedGroup(
+    val keep: Long,
+    val title: String,
+    val merge: List<Long>,
+    val mergeTitles: List<String>,
+    val mark: Int,
+    val chosen: Boolean = true,
+)
+
 sealed interface Card {
     val id: String
 
@@ -60,6 +70,15 @@ sealed interface Card {
         override val id: String,
         val change: Change,
         val status: ProposalStatus = ProposalStatus.PENDING,
+    ) : Card
+
+    /** A suggestion to join notes. Nothing happens until the user confirms it, for the chosen [groups] only. */
+    data class Plan(
+        override val id: String,
+        val groups: List<PlannedGroup>,
+        val status: ProposalStatus = ProposalStatus.PENDING,
+        val outcome: String = "",
+        val canUndo: Boolean = false,
     ) : Card
 
     /** Text that was not added, because note [noteId] has it already. The user can add it again. */

@@ -1,6 +1,6 @@
 package dev.noteschat.core
 
-data class Note(val id: Long, val title: String, val body: String, val updatedAt: Long) {
+data class Note(val id: Long, val title: String, val body: String, val updatedAt: Long, val folder: String = "") {
     val lines: List<String> get() = if (body.isEmpty()) emptyList() else body.split("\n")
 
     // Kept for searching. A vault can hold thousands of notes, and most are unchanged between messages.
@@ -28,4 +28,10 @@ interface EditableNotes : AppendOnlyNotes {
 
     /** Deletes only if the stored note still equals [expected]; returns false otherwise. */
     fun deleteIfUnchanged(expected: Note): Boolean
+
+    /** Puts back a note that was deleted. Returns false if something else has its place now. */
+    fun restore(note: Note): Boolean
+
+    /** Titles, in lower case, that notes or other files link to. */
+    fun linked(): Set<String> = all().flatMapTo(HashSet()) { Consolidation.links(it.body) }
 }

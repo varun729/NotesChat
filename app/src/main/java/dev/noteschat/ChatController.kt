@@ -11,6 +11,7 @@ import dev.noteschat.core.ChangeApplier
 import dev.noteschat.core.Confirmation
 import dev.noteschat.core.EditableNotes
 import dev.noteschat.core.InstructionStore
+import dev.noteschat.core.Consolidation
 import dev.noteschat.core.Kind
 import dev.noteschat.core.Names
 import dev.noteschat.core.Note
@@ -23,6 +24,7 @@ import dev.noteschat.core.WithInstructions
 import dev.noteschat.core.describe
 import dev.noteschat.data.ChatMessage
 import dev.noteschat.data.NotesDb
+import dev.noteschat.data.UndoFile
 import dev.noteschat.llm.GemmaEngine
 import dev.noteschat.llm.MeaningEngine
 import dev.noteschat.llm.ModelFile
@@ -118,6 +120,7 @@ class ChatController(private val context: Context) {
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
     private val _notes = MutableStateFlow<List<Note>>(emptyList())
     val notes: StateFlow<List<Note>> = _notes.asStateFlow()
+    @Volatile private var stopRequested = false
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
     private val _meaningState = MutableStateFlow<ModelState>(ModelState.Checking)
@@ -420,6 +423,7 @@ class ChatController(private val context: Context) {
                 add(db.insertMessage(true, text.ifEmpty { "(voice recording)" }))
                 // A recording that is waiting does not belong to a typed "yes" or "no", so it stays.
                 if (text.isNotEmpty() && answerConfirmation(text, earlier)) return@launch
+                if (sound == null && Consolidation.isAskedFor(text)) return@launch planConsolidation()
                 val link = sound?.let { recordings.save(it) }
                 if (sound != null) _recording.value = null
                 if (text.isNotEmpty()) answer(text, earlier, link) else add(db.insertMessage(false, "The recording is saved."))
@@ -436,6 +440,7 @@ class ChatController(private val context: Context) {
     }
 
     fun stop() {
+        stopRequested = true
         engine?.stop()
     }
 
@@ -502,6 +507,104 @@ class ChatController(private val context: Context) {
         }
     }
 
+    /** Looks for notes that belong together. The result is a plan to confirm, and nothing is changed. */
+    fun consolidate() = send("Consolidate all my notes", null)
+
+    private suspend fun planConsolidation() = engineLock.withLock {
+        val reply = db.insertMessage(false, "Reading your notes\u2026")
+        add(reply)
+        fun say(text: String, save: Boolean = true) = edit(reply.id, save) { it.copy(text = text) }
+        val gemma = engine
+        val similar = meaning
+        if (gemma == null) return@withLock say("The model isn't loaded yet. Please try again in a moment.")
+        if (similar == null) {
+            return@withLock say("This needs the small model that compares notes by meaning. Tap \"Spot similar notes\" in the menu to download it, then ask again. Nothing was changed.")
+        }
+        stopRequested = false
+        try {
+            val all = store.all()
+            val notes = Consolidation.eligible(all).take(Consolidation.MOST_NOTES)
+            say("Comparing ${notes.size} notes\u2026", save = false)
+            val sets = Consolidation.candidates(notes, similar) { !stopRequested }.take(Consolidation.MOST_SETS)
+            if (stopRequested) throw CancellationException("Stopped")
+            val linked = store.linked()
+            val stays = { note: Note -> Consolidation.mustStay(note, linked, _instructions.value) }
+            val groups = mutableListOf<Consolidation.Group>()
+            gemma.reset()
+            if (sets.isNotEmpty()) say("Checking set 1 of ${sets.size}\u2026", save = false)
+            gemma.ask(sets.map(Consolidation::question)) { i, answer ->
+                Consolidation.group(Consolidation.parse(answer, sets[i]), stays)?.let(groups::add)
+                if (i + 1 < sets.size) say("Checking set ${i + 2} of ${sets.size}\u2026", save = false)
+            }
+            edit(reply.id) { m ->
+                m.copy(
+                    text = Consolidation.summary(notes.size, groups, vault = _vault.value != null) +
+                        if (sets.size == Consolidation.MOST_SETS) " There may be more. You can ask again afterwards." else "",
+                    cards = if (groups.isEmpty()) emptyList() else listOf(Card.Plan(UUID.randomUUID().toString(), groups.map(Consolidation::planned))),
+                )
+            }
+        } catch (e: CancellationException) {
+            say("Stopped. Nothing was changed.")
+        } catch (e: Exception) {
+            Log.e(TAG, "No plan was made", e)
+            say("The notes could not be compared: ${e.message}. Nothing was changed.")
+        }
+    }
+
+    fun choosePlanGroup(messageId: Long, cardId: String, index: Int, chosen: Boolean) = answerCard<Card.Plan>(messageId, cardId) { card ->
+        if (card.status != ProposalStatus.PENDING) card
+        else card.copy(groups = card.groups.mapIndexed { i, g -> if (i == index) g.copy(chosen = chosen) else g })
+    }
+
+    /** Joins the chosen groups after the user confirmed the plan, or drops the plan. */
+    fun answerPlan(messageId: Long, cardId: String, confirmed: Boolean) = answerCard<Card.Plan>(messageId, cardId) { card ->
+        val chosen = card.groups.filter { it.chosen }
+        when {
+            card.status != ProposalStatus.PENDING -> card
+            !confirmed || chosen.isEmpty() -> card.copy(status = ProposalStatus.DECLINED, outcome = "Nothing was changed.")
+            else -> {
+                val undo = UndoFile(context, card.id)
+                val done = chosen.filter { group ->
+                    try {
+                        Consolidation.apply(group, store, undo::add) != null
+                    } catch (e: Exception) {
+                        Log.e(TAG, "A set of notes was not joined", e)
+                        false
+                    }
+                }
+                if (done.isNotEmpty()) synchronized(events) {
+                    events += "The user had notes joined: " + done.joinToString("; ") { "${it.mergeTitles.joinToString(", ")} into ${it.title}" }.take(500)
+                }
+                val left = chosen.size - done.size
+                card.copy(
+                    groups = chosen,
+                    status = if (done.isEmpty()) ProposalStatus.OUTDATED else ProposalStatus.APPLIED,
+                    outcome = "Joined ${done.sumOf { it.merge.size + 1 }} notes into ${done.size}." +
+                        if (left > 0) " $left ${if (left == 1) "set was" else "sets were"} left alone, because a note changed in the meantime." else "",
+                    canUndo = done.isNotEmpty(),
+                )
+            }
+        }
+    }
+
+    fun undoPlan(messageId: Long, cardId: String) = answerCard<Card.Plan>(messageId, cardId) { card ->
+        if (!card.canUndo) return@answerCard card
+        val undone = UndoFile(context, card.id).read().map { before ->
+            try {
+                Consolidation.undo(before, store)
+            } catch (e: Exception) {
+                Log.e(TAG, "A set of notes was not put back", e)
+                false
+            }
+        }
+        val left = undone.count { !it }
+        card.copy(
+            canUndo = false,
+            outcome = if (left == 0) "Undone. All notes are as they were."
+            else "Undone, except for $left ${if (left == 1) "note that was" else "notes that were"} edited since.",
+        )
+    }
+
     private suspend fun answer(text: String, earlier: List<ChatMessage>, recording: String?) = engineLock.withLock {
         val reply = db.insertMessage(false, "")
         add(reply)
@@ -553,6 +656,10 @@ class ChatController(private val context: Context) {
         val last = earlier.lastOrNull()?.takeIf { !it.fromUser } ?: return false
         val waiting = last.cards.filterIsInstance<Card.Proposal>().filter { it.status == ProposalStatus.PENDING }
         if (waiting.isEmpty()) {
+            if (last.cards.any { it is Card.Plan && it.status == ProposalStatus.PENDING }) {
+                add(db.insertMessage(false, "Please use the buttons under the plan, so that exactly what you see there is done."))
+                return true
+            }
             if (last.cards.any { it is Card.Similar && it.status == ProposalStatus.PENDING }) {
                 add(db.insertMessage(false, "Please use the buttons above, so that the right line is replaced."))
                 return true
@@ -740,6 +847,7 @@ class ChatController(private val context: Context) {
                 synchronized(events) { events.clear() }
                 // Unanswered questions about recordings go away with the chat, so those recordings are kept.
                 _messages.value.flatMap { it.cards }.filterIsInstance<Card.Recording>().forEach { settle(it, delete = false) }
+                UndoFile.clear(context)
                 synchronized(_messages) {
                     db.clearMessages()
                     _messages.value = emptyList()

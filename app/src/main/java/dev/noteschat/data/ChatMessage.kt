@@ -3,6 +3,7 @@ package dev.noteschat.data
 import dev.noteschat.core.Card
 import dev.noteschat.core.Change
 import dev.noteschat.core.LineRef
+import dev.noteschat.core.PlannedGroup
 import dev.noteschat.core.ProposalStatus
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,6 +25,12 @@ object CardJson {
     private fun encode(card: Card): JSONObject = when (card) {
         is Card.Added -> JSONObject().put("type", "added").put("id", card.id).put("note", card.noteId)
             .put("title", card.noteTitle).put("text", card.text).put("created", card.createdNote).put("undone", card.undone)
+        is Card.Plan -> JSONObject().put("type", "plan").put("id", card.id).put("status", card.status.name)
+            .put("outcome", card.outcome).put("undo", card.canUndo)
+            .put("groups", JSONArray(card.groups.map { g ->
+                JSONObject().put("keep", g.keep).put("title", g.title).put("merge", JSONArray(g.merge))
+                    .put("titles", JSONArray(g.mergeTitles)).put("mark", g.mark).put("chosen", g.chosen)
+            }))
         is Card.Duplicate -> JSONObject().put("type", "duplicate").put("id", card.id).put("note", card.noteId)
             .put("title", card.noteTitle).put("text", card.text).put("status", card.status.name)
         is Card.Similar -> JSONObject().put("type", "similar").put("id", card.id).put("note", card.noteId).put("title", card.noteTitle)
@@ -50,6 +57,22 @@ object CardJson {
 
     private fun card(o: JSONObject): Card {
         val id = o.getString("id")
+        if (o.getString("type") == "plan") {
+            val groups = o.getJSONArray("groups")
+            return Card.Plan(
+                id,
+                (0 until groups.length()).map { i ->
+                    val g = groups.getJSONObject(i)
+                    val merge = g.getJSONArray("merge")
+                    val titles = g.getJSONArray("titles")
+                    PlannedGroup(
+                        g.getLong("keep"), g.getString("title"), (0 until merge.length()).map(merge::getLong),
+                        (0 until titles.length()).map(titles::getString), g.getInt("mark"), g.getBoolean("chosen"),
+                    )
+                },
+                ProposalStatus.valueOf(o.getString("status")), o.getString("outcome"), o.getBoolean("undo"),
+            )
+        }
         if (o.getString("type") == "recording") {
             val names = o.getJSONArray("names").let { a -> (0 until a.length()).map(a::getString) }
             return Card.Recording(id, names, ProposalStatus.valueOf(o.getString("status")))

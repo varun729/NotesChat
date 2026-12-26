@@ -31,6 +31,10 @@ class WithInstructions(private val notes: EditableNotes, private val store: Inst
     override fun deleteIfUnchanged(expected: Note): Boolean =
         if (expected.id != ID) notes.deleteIfUnchanged(expected) else replaceIfUnchanged(expected, TITLE, "")
 
+    override fun restore(note: Note): Boolean = notes.restore(note)
+
+    override fun linked(): Set<String> = notes.linked()
+
     private fun note() = Note(ID, TITLE, store.text, 0)
 
     companion object {

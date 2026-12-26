@@ -69,6 +69,16 @@ On 52 new lines (English, Hindi and Hinglish) that were not used to choose the l
 | By meaning | 20 of 26 | 3 of 26 |
 | By shared words only | 10 of 26 | 1 of 26 |
 
+## Consolidating notes
+
+*Consolidate notes* in the menu, or "consolidate all my notes" in the chat, looks for notes that belong together, in a vault or in the app. It first describes the plan: how many notes would become how many, and which note takes in which. Each set has a checkbox. Nothing changes before the user confirms.
+
+- **Finding:** EmbeddingGemma 2 proposes sets of notes close in meaning, within one folder. Gemma 4 then names the subject of each note and says which have the same one. On two made-up vaults (68 notes) it found 16 of 23 pairs that belong together, and joined no wrong ones.
+- **Joining** (`core/Consolidation.kt`) is done by code, not by a model. The longest note stays and takes in the others word for word, each under a heading with its old title. Only exact repeats of a line are left out. The other files move to `.trash`.
+- **Left alone:** notes that others or a canvas link to, notes with properties, and notes named in the instructions are never merged away, but can take in others. Daily notes, templates, drawings, empty and very long notes take no part.
+- **Undo** puts all files back, unless the joined note was edited since. For this, the old texts are kept in the app until the chat is cleared.
+- A set is skipped if one of its notes changed after the plan was made.
+
 ## Instructions
 
 The user's instructions are part of the model's system prompt, up to 1,200 characters. To the model they are note 0 (`core/Instructions.kt`), so changing or removing one goes through the same confirmation as any edit. They are kept in the app's own storage (`instructions.xml`, key `text`), never in an Obsidian vault. They stay when the app is updated, the chat is cleared or the vault is changed. Do not rename that file or key, or an update would lose them.

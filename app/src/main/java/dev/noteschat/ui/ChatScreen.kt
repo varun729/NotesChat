@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -115,6 +116,14 @@ fun ChatScreen(
                                 menu = false
                                 controller.downloadMeaning(allowMobileData = true)
                             },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Consolidate notes") },
+                            onClick = {
+                                menu = false
+                                controller.consolidate()
+                            },
+                            enabled = model is ModelState.Ready && !busy,
                         )
                         DropdownMenuItem(
                             text = { Text("Obsidian vault") },
@@ -324,6 +333,14 @@ private fun Reply(message: ChatMessage, waiting: String?, controller: ChatContro
                     onOpen = { onOpenNote(card.noteId) },
                     onUndo = { controller.undo(message.id, card.id) },
                 )
+                is Card.Plan -> PlanCard(
+                    card,
+                    onOpen = onOpenNote,
+                    onChoose = { i, chosen -> controller.choosePlanGroup(message.id, card.id, i, chosen) },
+                    onConfirm = { controller.answerPlan(message.id, card.id, confirmed = true) },
+                    onCancel = { controller.answerPlan(message.id, card.id, confirmed = false) },
+                    onUndo = { controller.undoPlan(message.id, card.id) },
+                )
                 is Card.Duplicate -> DuplicateCard(
                     card,
                     onOpen = { onOpenNote(card.noteId) },
@@ -439,6 +456,40 @@ private fun ProposalCard(card: Card.Proposal, onConfirm: () -> Unit, onCancel: (
             ProposalStatus.APPLIED -> Outcome(if (deletes) "Deleted" else "Changed")
             ProposalStatus.DECLINED -> Outcome("Cancelled. Nothing was changed.")
             ProposalStatus.OUTDATED -> Outcome("Not done, because the note changed after this was suggested. Ask again.")
+        }
+    }
+}
+
+@Composable
+private fun PlanCard(
+    card: Card.Plan,
+    onOpen: (Long) -> Unit,
+    onChoose: (Int, Boolean) -> Unit,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    onUndo: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val pending = card.status == ProposalStatus.PENDING
+    CardFrame(colors.primary, if (pending) "Plan: join these notes" else "Join notes") {
+        card.groups.forEachIndexed { i, group ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (pending) Checkbox(checked = group.chosen, onCheckedChange = { onChoose(i, it) })
+                Column(Modifier.weight(1f).clickable { onOpen(group.keep) }.padding(vertical = 4.dp)) {
+                    Text(group.title, fontWeight = FontWeight.SemiBold)
+                    Text("takes in ${group.mergeTitles.joinToString(", ")}", color = colors.onSurfaceVariant)
+                }
+            }
+        }
+        if (pending) {
+            val count = card.groups.count { it.chosen }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onConfirm, enabled = count > 0) { Text(if (count == card.groups.size) "Join all" else "Join $count of ${card.groups.size}") }
+                OutlinedButton(onClick = onCancel) { Text("Cancel") }
+            }
+        } else {
+            Outcome(card.outcome)
+            if (card.canUndo) TextButton(onClick = onUndo, contentPadding = PaddingValues(0.dp)) { Text("Undo") }
         }
     }
 }

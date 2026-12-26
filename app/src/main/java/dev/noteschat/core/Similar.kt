@@ -4,6 +4,9 @@ package dev.noteschat.core
 interface Meaning {
     /** How close [text] is to each of [lines], up to 1. NaN for a line that is not indexed yet. */
     fun scores(text: String, lines: List<String>): DoubleArray
+
+    /** How close each of [texts] is to each other one. */
+    fun compare(texts: List<String>, goOn: () -> Boolean = { true }): List<DoubleArray> = texts.map { scores(it, texts) }
 }
 
 /** Finds saved lines that say the same as a new one, or nearly the same. */

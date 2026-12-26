@@ -39,6 +39,11 @@ class MeaningEngine(modelPath: String, private val store: VectorStore) : Meaning
         }
     }
 
+    override fun compare(texts: List<String>, goOn: () -> Boolean): List<DoubleArray> {
+        val all = texts.map { if (goOn()) vector(it) else null }
+        return all.map { a -> DoubleArray(all.size) { i -> all[i]?.let { b -> a?.let { dot(it, b) } } ?: 0.0 } }
+    }
+
     // One text at a time, so that a message never waits for a whole vault to be indexed.
     @Synchronized
     private fun vector(text: String): FloatArray? = if (closed) null else engine.computeEmbedding(
