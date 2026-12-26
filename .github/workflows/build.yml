@@ -25,3 +25,54 @@ jobs:
         with:
           name: NotesChat
           path: app/build/outputs/apk/release/NotesChat-*.apk
+
+  # Publishes each new version once, signed with the owner's key. Until the two secrets are set, it only says so.
+  # Pull requests never get here, and the key exists only while this job runs.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Is there something to release?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.SIGNING_KEY != '' && secrets.SIGNING_PASSWORD != '' }}
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          [ -n "$version" ]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_KEY" != true ]; then
+            echo "::notice::Not released: the secrets SIGNING_KEY and SIGNING_PASSWORD are not set."
+          elif gh release view "v$version" > /dev/null 2>&1; then
+            echo "::notice::Version $version is already released."
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-java@v5
+        if: steps.check.outputs.go
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Accept Android SDK licenses
+        if: steps.check.outputs.go
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Build and sign
+        if: steps.check.outputs.go
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: scripts/signed-build.sh
+      - name: Publish
+        if: steps.check.outputs.go
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          gh release create "v$VERSION" "out/NotesChat-$VERSION.apk" --target "$GITHUB_SHA" --title "Notes Chat $VERSION" \
+            --notes "For Android 14 or later, 64-bit ARM. It installs over earlier versions with the same signature and keeps your notes and instructions."

@@ -12,9 +12,13 @@ A chat interface to your notes, with a language model running on the phone: Gemm
 - **Instructions:** say something like "from now on, all my todo tasks should go in one note", or open *Instructions* in the menu. They apply to every later message. "Add a rule: ..." only ever adds below the others. "Reorganise my rules into one paragraph" suggests a new wording, which replaces the old one once you confirm it.
 - **Obsidian:** pick a vault under *Obsidian vault* in the menu, and the notes are the Markdown files in it. Until then they are kept in the app.
 
+## Install
+
+Get the newest `NotesChat-<version>.apk` from [Releases](https://github.com/varun729/NotesChat/releases) and open it on the phone.
+
 ## Build
 
-**GitHub:** the "Build APK" action runs the tests and builds the app on every push. Download `NotesChat` from the run's artifacts, unzip it and install the APK inside, which has the version in its name. It is signed with a new debug key each time, so it does not install over another build.
+**GitHub:** the "Build APK" action runs the tests and builds the app on every push. Download `NotesChat` from the run's artifacts, unzip it and install the APK inside, which has the version in its name. That one is signed with a new debug key each time, so it does not install over another build. On `main`, a new `versionName` is also signed with the owner's key and published under Releases.
 
 **Linux VM (exe.dev):** run `scripts/vm-build.sh`. It installs the build tools, runs the tests and puts the APK in `out/`. Add `--ui` to also start the app in an emulator, if the VM has `/dev/kvm`.
 
@@ -32,7 +36,9 @@ alias=noteschat
 password=...
 ```
 
-Keep that file and the keystore out of the repository; `.gitignore` already excludes both. Without them, the debug key of the computer is used. Never publish the key: anyone who has it can make an "update" that installs over your app.
+Keep that file and the keystore out of the repository; `.gitignore` already excludes both. Without them, the debug key of the computer is used. For signed releases on GitHub, the repository has two Actions secrets: `SIGNING_KEY`, the keystore as base64 text, and `SIGNING_PASSWORD`. In a fork, also change `CERTIFICATE` in `scripts/signed-build.sh` to that of your own key.
+
+Never publish the key: anyone who has it can make an "update" that installs over your app.
 
 ## How changes are kept safe
 
