@@ -51,7 +51,10 @@ object E2e {
             fun take(test: (Card) -> Boolean): Boolean { val c = cards.filter(test); cards.removeAll(c); return c.isNotEmpty() }
             fun change(test: (Change) -> Boolean) = take { it is Card.Proposal && test(it.change) }
             val ok = when (p[0]) {
-                "add" -> take { it is Card.Added && it.noteId != WithInstructions.ID && (p[1] == "*" || it.noteTitle == p[1]) && has(it.text, p[2]) }
+                "add" -> { // Items may also be added one by one.
+                    val mine = cards.filterIsInstance<Card.Added>().filter { it.noteId != WithInstructions.ID && (p[1] == "*" || it.noteTitle == p[1]) && p[2].split(",").any { w2 -> has(it.text, w2) } }
+                    cards.removeAll(mine); has(mine.joinToString("\n") { it.text }, p[2])
+                }
                 "long" -> take { it is Card.Added && (1..14).all { n -> "form ${n * 37} " in it.text && "${n * 110} rupees" in it.text } }
                 "dup" -> take { it is Card.Duplicate && has(it.text, p[1]) }
                 "rep" -> change { it is Change.ReplaceLine && has(it.old.text, p[1]) && has(it.new, p[2]) && !(p[2] != "" && has(it.new, p[1])) }

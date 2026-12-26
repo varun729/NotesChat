@@ -1,6 +1,6 @@
 # Notes Chat
 
-A chat interface to your notes, with Gemma 4 E4B running on the phone. Built for the Galaxy S23 Ultra.
+A chat interface to your notes, with a language model running on the phone: Gemma 4 E4B, or optionally NVIDIA's Nemotron 3.5 Bolt E4B. Built for the Galaxy S23 Ultra.
 
 - **New text** is saved immediately, to a matching note or a new one. Each addition has an Undo button.
 - **Duplicates:** text you have already is not saved twice. If a new line is like an older one, also in other words or across Hindi and English, both are kept and the app offers to replace the older one.
@@ -145,19 +145,37 @@ See `llm/GemmaEngine.kt`.
 | System prompt processed once, then cloned | A fresh conversation does not process the prompt, tools and instructions again |
 | 4096-token context, restarted after about 1000 tokens of chat | Small key-value cache; recent messages are carried over |
 | Relevant notes placed in the prompt | Most questions need no search round trip |
-| Constrained decoding, thinking off | Valid tool calls and short replies |
+| Constrained decoding | Valid tool calls |
 
-### NVIDIA models compared
+### Reasoning
 
-Tested in December 2026 on two CPU cores, with this app's prompts, thinking off, no tool definitions and a fresh conversation for each message:
+Under *Model* in the menu, *Reasoning* is on at first. The model then thinks before it handles a message, up to 400 tokens with Gemma and 150 with Bolt. The decision about the kind of message gets no more than one token of thought. In LiteRT-LM 0.21.0, thinking can't be switched off for a single message (0 is ignored), but a limit of 1 token works.
+
+If the model calls no tool for a message that needs one, it is asked once more. If still nothing happened, the app says so, whatever the model claims. If the model fails while saving, the app saves the text as it is.
+
+### Models compared
+
+*Model* in the menu switches to Nemotron 3.5 Bolt E4B, which is Gemma 4 E4B trained further by NVIDIA. The published LiteRT-LM file has a context of 2,048 tokens, half of what Gemma uses here, no audio encoder and no drafter. So it gets a shorter prompt and shorter excerpts of notes, and starts afresh with each message. For speech, the app loads Gemma and then goes back. If the app crashes while Bolt is loading or answering, it starts with Gemma the next time.
+
+Whole requests, from the message to the resulting cards and answer (`scripts/bench`: 54 requests in English and Hinglish, December 2026, two CPU cores, one run each):
+
+| | Right | Median time |
+|---|---|---|
+| Version 0.10: Gemma, no reasoning | 45 of 54 | 10 s |
+| Version 0.11: Gemma, no reasoning | 48 of 54 | 11 s |
+| **Version 0.11: Gemma, reasoning (default)** | **51 of 54** | 21 s |
+| Version 0.11: Bolt, no reasoning | 37 of 54 | 14 s |
+| Version 0.11: Bolt, reasoning | 37 of 54 | 57 s |
+
+Bolt was weakest at answering questions (5 and 6 of 12, against 12 of 12), partly because long notes don't fit in its context. The times say little about a phone's GPU. The machine also had too little memory for Bolt, which slowed it down. The prompts were written for Gemma, which favours it.
+
+Earlier, on the first step alone, with thinking off and no tools:
 
 | Model | Kind of request right | Notes that belong together: found, wrongly joined |
 |---|---|---|
 | Gemma 4 E4B | 74 of 76 | 16 of 23, 0 wrong |
-| Nemotron 3.5 Bolt E4B (Gemma 4 E4B trained further by NVIDIA) | 68 of 76 | 19 of 23, 7 wrong |
-| Nemotron-4-Mini-Hindi-4B | 18 of 76 | 2 of 23, 4 wrong |
-
-The prompts were written for Gemma, which favours it. Tool calls were not compared. The published LiteRT-LM file of Bolt has a 2,048-token context, of which this app's prompt and tools take 1,782, and no audio encoder, so it could not run this app or its speech input. There is no LiteRT-LM file of the Hindi model.
+| Nemotron 3.5 Bolt E4B | 68 of 76 | 19 of 23, 7 wrong |
+| Nemotron-4-Mini-Hindi-4B, for which there is no LiteRT-LM file | 18 of 76 | 2 of 23, 4 wrong |
 
 The model is unloaded after five minutes in the background. The time taken by the last reply is in the chat screen's menu, and runtime statistics are in logcat under `GemmaEngine`.
 
