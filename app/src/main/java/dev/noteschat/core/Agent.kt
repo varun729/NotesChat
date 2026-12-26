@@ -19,8 +19,8 @@ class Agent(
     private val model: ChatModel,
     private val notes: AppendOnlyNotes,
     private val meaning: Meaning? = null,
-    private val decider: Decider,
     private val room: Room = Room.FULL,
+    private val decider: Decider,
 ) {
 
     suspend fun run(

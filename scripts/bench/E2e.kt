@@ -22,7 +22,7 @@ object E2e {
             engine.reset()
             val answer = try {
                 engine.beginTurn(emptyList(), rules.replace(";", "\n"))
-                Agent(engine, notes, meaning, engine, which.room).run(msg, java.time.LocalDateTime.of(2026, 12, 25, 13, 0), emptyList(), emptyList(),
+                Agent(engine, notes, meaning, which.room, engine).run(msg, java.time.LocalDateTime.of(2026, 12, 25, 13, 0), emptyList(), emptyList(),
                     { "c${n++}" }, null, { kind = it.word }, { cards += it }, {})
             } catch (e: Exception) { "ERROR ${e.message?.take(150)}" }
             val s = (System.nanoTime() - t) / 1e9; times += s
