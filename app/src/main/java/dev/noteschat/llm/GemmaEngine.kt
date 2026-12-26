@@ -189,7 +189,7 @@ class GemmaEngine private constructor(
         // The runtime drops chunks when the flow's buffer is full, so the buffer must be unlimited.
         val budget = if (reasoning) thoughts else 0
         val thought = StringBuilder()
-        current.sendMessageStream(message, maxOutputToken = limit + budget, thinkingConfig = ThinkingConfig(enableThinking = reasoning, thinkingTokenBudget = budget))
+        current.sendMessageStream(message, maxOutputToken = limit + budget, thinkingConfig = ThinkingConfig(enableThinking = budget > 0, thinkingTokenBudget = budget))
             .buffer(Channel.UNLIMITED)
             .collect { chunk ->
                 if (!sawOutput) {
