@@ -53,7 +53,7 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
-// Names the APK after its version, for example NotesChat-0.2-release.apk.
+// Names the APK after its version, for example NotesChat-0.12-release.apk.
 base { archivesName = "NotesChat-${android.defaultConfig.versionName}" }
 
 kotlin {
