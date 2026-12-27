@@ -23,7 +23,8 @@ jobs:
             { sleep 120; ./gradlew --no-daemon testDebugUnitTest assembleRelease; }
       - uses: actions/upload-artifact@v4
         with:
-          name: NotesChat
+          # Signed with a throwaway key, so Android refuses it as an update. The APK for the phone is under Releases.
+          name: test-build-do-not-install
           path: app/build/outputs/apk/release/NotesChat-*.apk
 
   # Publishes each new version once, signed with the owner's key. Until the two secrets are set, it only says so.
