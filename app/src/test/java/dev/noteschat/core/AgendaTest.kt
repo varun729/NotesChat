@@ -450,6 +450,17 @@ class AgendaTest {
         assertEquals("Saved.", turn("Dentist Tuesday at 4", Steps(wrong, right, { ModelReply("Saved.", emptyList()) })))
     }
 
+    @Test fun `the note that an instruction names is not forgotten`() {
+        notes.seed("Todo tasks", "book the gas cylinder")
+        val ruled = WithInstructions(notes, object : InstructionStore { override var text = "All tasks go in the note Todo tasks" })
+        val tools = NoteTools(ruled, "call the electrician tomorrow", today, emptyList(), { "c" }, kind = Kind.SAVE, agenda = agenda, links = links, now = now) { cards += it }
+        val call = mapOf("text" to "call the electrician", "title" to "Call electrician", "date" to "2026-12-26")
+        assertTrue("Todo tasks" in "${tools.run("save_event", call)["error"]}")
+        assertNull(tools.run("save_event", call + ("note" to "Todo tasks"))["error"])
+        assertEquals("Todo tasks", (cards.single() as Card.Added).noteTitle)
+        assertTrue(tools.refused.isEmpty())
+    }
+
     @Test fun `through the night`() {
         fun end(message: String, from: String, to: String): LocalDateTime {
             agenda.map.clear()

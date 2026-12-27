@@ -107,6 +107,7 @@ class NoteTools(
     private var askedForEvent = false
     private var askedAboutPast = false
     private var askedForWords = false
+    private var askedForNote = false
     private val madeNow = mutableSetOf<Long>()
     private val doubtedDates = mutableSetOf<LocalDate>()
     private val proposedEvents = mutableSetOf<List<EntryChange>>()
@@ -220,6 +221,13 @@ class NoteTools(
             time == null -> listOf(15 * 60, 6 * 60).find { start.minusMinutes(it.toLong()) > now }
             remind -> 0
             else -> java.time.Duration.between(now, start).toMinutes().coerceIn(0, 30).toInt()
+        }
+        val rules = notes.get(WithInstructions.ID)?.body.orEmpty()
+        val named = NoteSearch.namedIn(notes.all(), rules).map { it.title }
+        val noteTitle = args.text("note", allowBlank = true)
+        if (named.isNotEmpty() && !askedForNote && (noteTitle.isBlank() || noteTitle.trim().equals(REMINDERS, ignoreCase = true)) && REMINDERS !in named) {
+            askedForNote = true
+            fail("The user's instructions say where things go: \"$rules\". If one of them fits this, call save_event again with note set to that title (${named.joinToString()}). If none fits, call it again with note \"$REMINDERS\"")
         }
         val found = try {
             calendar.between(start, start.plusMinutes(1))
