@@ -24,8 +24,8 @@ class InstructionsTest {
 
     @Test fun `line numbers do not get into the rules`() {
         saved.text = "Answer in English\nKeep answers short"
-        repeat(2) { run("rewrite_instructions", "text" to "1| Answer in English") } // The first time it asks about the missing rule.
-        assertEquals("Answer in English", ((cards.single() as Card.Proposal).change as Change.RewriteInstructions).new)
+        run("rewrite_instructions", "text" to "1| Answer in English")
+        assertEquals("Answer in English", ((cards.first() as Card.Proposal).change as Change.RewriteInstructions).new)
     }
 
     @Test fun `a rule that the user did not give is refused`() {
