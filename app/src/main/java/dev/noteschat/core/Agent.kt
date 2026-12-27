@@ -175,7 +175,7 @@ class Agent(
         private val waits = Regex("(?i)confirm|cancel|approv|wait|pending|before|ask")
         private val claims = Regex("(?i)\\b(saved|added|noted|recorded|updated|changed|deleted|removed|renamed|kar diy[ae]|kar di|likh diya|hata diy[ae])\\b")
         /** A tool call that came out as text, so that it did not run. */
-        private val brokenCall = Regex("^[a-z]+_[a-z_]+\\s*[({]")
+        private val brokenCall = Regex("^(call:\\s*)?[a-z]+_[a-z_]+\\s*[({]")
         /** Thoughts that came out as the answer. */
         private val thinking = Regex("^(<\\||The user\\b|\\d\\. ?\\*\\*)")
         private val ACTING = setOf(Kind.SAVE, Kind.CHANGE, Kind.DELETE, Kind.RULE)

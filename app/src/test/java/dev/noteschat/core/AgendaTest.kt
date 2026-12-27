@@ -461,6 +461,11 @@ class AgendaTest {
         assertTrue(tools.refused.isEmpty())
     }
 
+    @Test fun `a tool call that came out as text is not shown`() {
+        val right = call("save_event", "text" to "Dentist Tuesday at 4", "title" to "Dentist", "date" to "2026-12-29", "time" to "16:00")
+        assertEquals("Saved.", turn("Dentist Tuesday at 4", Steps(right, { ModelReply("call:append_to_note{note_id:6,text:\"Dentist\"}", emptyList()) })))
+    }
+
     @Test fun `through the night`() {
         fun end(message: String, from: String, to: String): LocalDateTime {
             agenda.map.clear()
