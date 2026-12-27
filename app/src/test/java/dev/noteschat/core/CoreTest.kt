@@ -45,7 +45,7 @@ class CoreTest {
             call("rename_note", "note_id" to 1, "new_title" to "Doctor"),
             call("delete_note", "note_id" to 1),
         )
-        destructive.forEach { turn("do it", it, ModelReply("Waiting.", emptyList())) }
+        destructive.forEach { turn("do it at 5", it, ModelReply("Waiting.", emptyList())) }
         assertEquals(before, notes.get(1))
         assertEquals(0, notes.destructiveWrites)
         assertEquals(4, cards.size)
@@ -54,7 +54,7 @@ class CoreTest {
 
     @Test fun `confirmed changes are applied exactly`() {
         notes.seed("Dentist", "Friday 4 pm\nBring reports\nAsk about crown")
-        turn("x", call("replace_line", "note_id" to "1", "line" to "1", "new_text" to "1 Jan, 5 pm"), ModelReply("ok", emptyList()))
+        turn("move it to 1 Jan at 5", call("replace_line", "note_id" to "1", "line" to "1", "new_text" to "1 Jan, 5 pm"), ModelReply("ok", emptyList()))
         assertTrue(applier.apply(proposal().change))
         assertEquals("1 Jan, 5 pm\nBring reports\nAsk about crown", notes.get(1)!!.body)
         turn("x", call("delete_lines", "note_id" to 1, "lines" to listOf(1, 3)), ModelReply("ok", emptyList()))

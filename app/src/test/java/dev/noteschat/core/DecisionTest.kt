@@ -13,7 +13,7 @@ class DecisionTest {
     private val notes = WithInstructions(plain, saved)
     private val cards = mutableListOf<Card>()
     private val requests = mutableListOf<String>()
-    private val create = call("create_note", "title" to "Dentist", "text" to "Friday at 5")
+    private val create = call("create_note", "title" to "Dentist", "text" to "Friday at five")
 
     private fun call(name: String, vararg args: Pair<String, Any?>) = ModelReply("", listOf(ToolRequest(name, mapOf(*args))))
 
@@ -37,7 +37,7 @@ class DecisionTest {
     @Test fun `a model that says saved without saving is asked once more`() {
         val (model, answer) = turn("save", ModelReply("I have saved it.", emptyList()), create, ModelReply("Saved in Dentist.", emptyList()))
         assertEquals(2, model.prompts.size)
-        assertTrue(plain.all().single().body.startsWith("Friday at 5"))
+        assertTrue(plain.all().single().body.startsWith("Friday at five"))
         assertEquals("Saved in Dentist.", answer)
     }
 
@@ -53,7 +53,7 @@ class DecisionTest {
     private class Failing(private val afterTool: Boolean) : ChatModel {
         override suspend fun sendUser(text: String, onText: (String) -> Unit): ModelReply {
             if (!afterTool) error("full")
-            return ModelReply("", listOf(ToolRequest("create_note", mapOf("title" to "Dentist", "text" to "Monday 4 pm"))))
+            return ModelReply("", listOf(ToolRequest("create_note", mapOf("title" to "Dentist", "text" to "Monday afternoon"))))
         }
         override suspend fun sendToolResults(results: List<ToolResult>, onText: (String) -> Unit): ModelReply = error("full")
     }
@@ -71,7 +71,7 @@ class DecisionTest {
     }
 
     @Test fun `a repeated save adds nothing and says nothing about duplicates`() {
-        turn("save", create, call("append_to_note", "note_id" to 1, "text" to "Friday at 5"))
+        turn("save", create, call("append_to_note", "note_id" to 1, "text" to "Friday at five"))
         assertEquals(1, plain.all().single().lines.size)
         assertTrue(cards.single() is Card.Added)
     }

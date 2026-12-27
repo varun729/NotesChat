@@ -90,7 +90,7 @@ Optional, and only with Gemma. The app has no alerts of its own: it writes to An
 - If you move or delete an entry in a calendar app, Notes Chat offers to update the note the next time you open it, unless another change is still waiting for your answer. If you edit the line in Obsidian, the calendar stays as it is.
 - Repeating events are shown but can't be created or changed here. Anything repeating is saved as a note only. Words such as "weekly sync Monday at 10" can mean either, so they make one entry.
 
-`DateCheck` in `core/Agenda.kt` compares the model's date with the words in the message ("Tuesday", "kal", "3 January") and sends it back once if they don't agree. The model holds `AddOnlyAgenda`, which can't change or remove entries; only `ChangeApplier` can, after your answer.
+Days and times are not taken from the model's tool call. `core/WhenForm` asks the model one short question at a time, in a small conversation of its own: which day, which date, month and year, which hour, which minutes, am or pm. Each has options to pick from. `DateCheck` in `core/Agenda.kt` reads the user's words as well ("Tuesday", "kal", "3 January", "5 pm"), and where they leave no doubt, they decide. The model holds `AddOnlyAgenda`, which can't change or remove entries; only `ChangeApplier` can, after your answer.
 
 Measured with Gemma and reasoning, on two CPU cores, one run each (`scripts/bench`). The date of every entry that was added was right.
 
@@ -180,6 +180,16 @@ See `llm/GemmaEngine.kt`.
 | 4096-token context, restarted after about 1000 tokens of chat | Small key-value cache; recent messages are carried over |
 | Relevant notes placed in the prompt | Most questions need no search round trip |
 | Constrained decoding | Valid tool calls |
+
+### Exact numbers
+
+LiteRT-LM calculates with 16-bit numbers on the GPU. With Gemma 4, digits then come out wrong once a chat has more than about 2,048 tokens ([4001](https://github.com/google-ai-edge/LiteRT-LM/issues/4001), [4749](https://github.com/google-ai-edge/LiteRT-LM/issues/4749)). A Galaxy S23 Ultra wrote the year 2026 as "206" and 8 pm as "208:000". A CPU does not show this, so the benchmarks here don't either. The app does three things about it:
+
+- It loads Gemma with 32-bit numbers, which needs about 1.7 GB more memory. If that fails, or the app ends while trying, it goes back to 16 bits. *Exact numbers* under *Model* in the menu switches this.
+- Dates and times come from short questions, far below that limit.
+- `core/Numbers` compares every number that goes into a note with the user's message. A line with another number is replaced by the user's own words. If an answer has a number that is not in the notes, the lines from the notes follow it.
+
+While a message is answered, a foreground service (`ReplyService`) keeps the app running if the user leaves it, for up to about three minutes.
 
 ### Reasoning
 

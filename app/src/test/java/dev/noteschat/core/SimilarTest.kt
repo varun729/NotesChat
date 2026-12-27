@@ -18,7 +18,7 @@ class SimilarTest {
     }
 
     private fun add(note: Long?, text: String, meaning: Meaning? = null, recording: String? = null): Map<String, Any?> {
-        val tools = NoteTools(notes, "m", LocalDate.of(2026, 12, 26), emptyList(), { "c${cards.size}" }, recording, meaning = meaning) { cards += it }
+        val tools = NoteTools(notes, text, LocalDate.of(2026, 12, 26), emptyList(), { "c${cards.size}" }, recording, meaning = meaning) { cards += it }
         return if (note == null) tools.run("create_note", mapOf("title" to "New one", "text" to text))
         else tools.run("append_to_note", mapOf("note_id" to note, "text" to text))
     }

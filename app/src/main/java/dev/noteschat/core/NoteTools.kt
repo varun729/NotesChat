@@ -126,12 +126,14 @@ class NoteTools(
     val refused: List<String> get() = _refused
 
     private val known = listOf(userMessage) + earlier
+    private val inNotes by lazy { notes.all().flatMapTo(HashSet()) { Numbers.of(it.body) } }
 
     /** A line with a number that the user never gave is replaced by the user's own words. */
     private fun exact(text: String): String {
         if (MESSAGE_TOKEN in text) return text
         return text.split("\n").joinToString("\n") { line ->
-            val wrong = Numbers.unknown(line, known)
+            // A long number may also come from a note. A short one is in some note by chance too often.
+            val wrong = Numbers.unknown(line, known).filter { it.length < 4 || it !in inNotes }
             if (wrong.isEmpty()) line else {
                 val own = Numbers.original(line, known)?.replace(asking, "")
                 Log.w(TAG, "The numbers $wrong are not from the user. \"$line\" becomes \"$own\"")
