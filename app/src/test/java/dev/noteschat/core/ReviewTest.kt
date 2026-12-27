@@ -147,6 +147,8 @@ class ReviewTest {
             val note = notes.seed("Dentist", "Tuesday")
             assertEquals("Please confirm or cancel the change below.", turn("cancel the dentist", "delete", null, ModelReply("", listOf(call("delete_note", "note_id" to note.id))), ModelReply(claim, emptyList())))
         }
+        val told = "The meeting has been moved to Friday."
+        assertEquals(told, turn("what about the meeting?", "question", null, ModelReply(told, emptyList())))
         val list = notes.seed("Groceries", "rice")
         val both = turn("got the rice, and add sugar", "several", null, ModelReply("", listOf(call("append_to_note", "note_id" to list.id, "text" to "sugar"), call("delete_lines", "note_id" to list.id, "lines" to listOf(1)))), ModelReply("I added sugar and removed rice.", emptyList()))
         assertEquals("The new part is saved. Please confirm or cancel the change below.", both)

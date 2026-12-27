@@ -106,9 +106,11 @@ class Agent(
             }
             return reply
         }
+        // "The meeting has been moved to Friday" may be in a note, so an answer only claims what it says about itself.
+        fun claimsDone(text: String) = (if (kind == Kind.QUESTION) claimsItself else claimsDone).containsMatchIn(text)
         // The model sometimes says "saved" without calling a tool. A question back to the user is fine, though.
         fun didNothing(reply: ModelReply) = added == 0 && proposals == 0 && duplicates.isEmpty() && !tools.wrote &&
-            (claimsDone.containsMatchIn(reply.text) && kind != Kind.QUESTION || kind in ACTING && '?' !in reply.text)
+            (claimsDone(reply.text) && kind != Kind.QUESTION || kind in ACTING && '?' !in reply.text)
         // It says "saved", or nothing that makes sense, although it had its second chance.
         fun empty(text: String) = text.isBlank() || claims.containsMatchIn(text) || claimsDone.containsMatchIn(text) || brokenCall.containsMatchIn(text) || Kind.entries.any { it.word == text.trim().lowercase() }
         suspend fun turn(): ModelReply {
@@ -140,12 +142,12 @@ class Agent(
             stopped = e.message?.lineSequence()?.first()?.take(160) ?: e.javaClass.simpleName
             ModelReply("", emptyList())
         }
-        val nothingDone = added == 0 && proposals == 0 && (tools.failedToWrite || didNothing(reply) || duplicates.isEmpty() && claimsDone.containsMatchIn(reply.text))
+        val nothingDone = added == 0 && proposals == 0 && (tools.failedToWrite || didNothing(reply) || duplicates.isEmpty() && claimsDone(reply.text))
         if (duplicates.isNotEmpty() && added == 0 && proposals == 0) {
             return "Already in ${duplicates.map { "\"${it.noteTitle}\"" }.distinct().joinToString(" and ")}, so nothing was added."
         }
         // It also sometimes says "added" or "deleted" about a change that still waits for the user.
-        val said = readable(reply.text.trim()).takeUnless { nothingDone && (claims.containsMatchIn(it) || claimsDone.containsMatchIn(it) || waits.containsMatchIn(it)) || Kind.entries.any { k -> k.word == it.lowercase() } || brokenCall.containsMatchIn(it) || thinking.containsMatchIn(it) }
+        val said = readable(reply.text.trim()).takeUnless { nothingDone && (claims.containsMatchIn(it) || claimsDone(it) || waits.containsMatchIn(it)) || Kind.entries.any { k -> k.word == it.lowercase() } || brokenCall.containsMatchIn(it) || thinking.containsMatchIn(it) }
             // While something waits, only a sentence about the waiting is certain to be true.
             ?.takeUnless { proposals > 0 && (added > 0 || !waits.containsMatchIn(it) || claims.containsMatchIn(it) || claimsDone.containsMatchIn(it)) }
         val answer = said.orEmpty().ifEmpty {
@@ -264,6 +266,8 @@ class Agent(
         private val eventAside = Regex("(?i) \\(event (id )?\\d{1,9}\\)")
         private val eventNumber = Regex("(?i)\\[event (\\d{1,9})]")
         private val waits = Regex("(?i)\\b(confirm\\w*|approv\\w*|waiting|pending|pushti)\\b")
+
+        private val claimsItself = Regex("(?i)^\\W*(saved|added|noted)\\b[^:]*$|\\b(I|I've) (have |just |now )*(saved|added|noted|recorded|deleted|removed|cancell?ed|moved|updated|changed|created|set)\\b")
 
         /** Says that something is done, in words that are not used for telling what a note says. */
         private val claimsDone = Regex(
