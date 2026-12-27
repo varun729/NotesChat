@@ -202,6 +202,51 @@ class ScreenTest {
         assertEquals(moved.start, phone.get(entry.id)!!.start)
     }
 
+    @Test fun `an alarm is sent to the clock once, and only after a tap`() {
+        val db = NotesDb(context)
+        val at = java.time.LocalDateTime.now().plusHours(8).withSecond(0).withNano(0)
+        val once = Card.Alarm("a", at, emptyList(), "Flight")
+        val weekly = Card.Alarm("b", at, listOf(java.time.DayOfWeek.SUNDAY, java.time.DayOfWeek.MONDAY), "")
+        val old = Card.Alarm("c", at.minusDays(2), emptyList(), "")
+        assertEquals(listOf(once, weekly, old), dev.noteschat.data.CardJson.decode(dev.noteschat.data.CardJson.encode(listOf(once, weekly, old))))
+        val message = db.insertMessage(false, "Shall I set this alarm?").copy(cards = listOf(once))
+        db.updateMessage(message)
+        val controller = ChatController(context).also { it.onForeground() }
+        compose.setContent { AppTheme {
+            val messages by controller.messages.collectAsState()
+            Messages(messages, false, controller, {}, Modifier.fillMaxSize())
+        } }
+        waitFor("Set alarm")
+        shot("23-alarm")
+        val shadow = org.robolectric.Shadows.shadowOf(context as android.app.Application)
+        assertNull(shadow.peekNextStartedActivity())
+        compose.onNodeWithText("Set alarm").performClick()
+        waitFor("Sent to the Clock app")
+        controller.answerAlarm(message.id, "a", set = true)
+        Thread.sleep(500)
+        val intent = shadow.nextStartedActivity
+        assertEquals("android.intent.action.SET_ALARM", intent.action)
+        assertEquals(at.hour to at.minute, intent.getIntExtra("android.intent.extra.alarm.HOUR", -1) to intent.getIntExtra("android.intent.extra.alarm.MINUTES", -1))
+        assertEquals("Flight", intent.getStringExtra("android.intent.extra.alarm.MESSAGE"))
+        assertNull(shadow.nextStartedActivity)
+        val two = db.insertMessage(false, "x").copy(cards = listOf(weekly, old))
+        db.updateMessage(two)
+        val again = ChatController(context).also { it.onForeground() }
+        compose.waitUntil(10_000) { again.messages.value.any { it.id == two.id } }
+        again.answerAlarm(two.id, "c", set = true) // Its time has passed.
+        again.answerAlarm(two.id, "b", set = true)
+        compose.waitUntil(10_000) { again.messages.value.last().cards.filterIsInstance<Card.Alarm>().map { it.status } == listOf(ProposalStatus.APPLIED, ProposalStatus.OUTDATED) }
+        assertEquals(listOf(1, 2), shadow.nextStartedActivity.getIntegerArrayListExtra("android.intent.extra.alarm.DAYS"))
+        assertNull(shadow.nextStartedActivity)
+    }
+
+    @Test fun `the YouTube test shows what Google asks for`() {
+        compose.setContent { AppTheme { dev.noteschat.ui.YouTubeDialog {} } }
+        waitFor("dev.noteschat")
+        waitFor("It can only read")
+        shot("24-youtube")
+    }
+
     @Test fun `logs can be saved and deleted`() {
         val controller = ChatController(context)
         compose.setContent { AppTheme { dev.noteschat.ui.LogsDialog(controller) {} } }

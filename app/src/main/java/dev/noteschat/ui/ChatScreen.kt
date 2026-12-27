@@ -1,5 +1,6 @@
 package dev.noteschat.ui
 
+import java.time.LocalDate
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import dev.noteschat.ChatController
 import dev.noteschat.ModelState
 import dev.noteschat.R
+import dev.noteschat.core.AlarmForm
 import dev.noteschat.core.Card
 import dev.noteschat.core.Change
 import dev.noteschat.core.Entry
@@ -94,6 +96,8 @@ fun ChatScreen(
     if (showModel) ModelDialog(controller) { showModel = false }
     var showCalendar by rememberSaveable { mutableStateOf(false) }
     if (showCalendar) CalendarDialog(controller) { showCalendar = false }
+    var showYouTube by rememberSaveable { mutableStateOf(false) }
+    if (showYouTube) YouTubeDialog { showYouTube = false }
     var showLogs by rememberSaveable { mutableStateOf(false) }
     if (showLogs) LogsDialog(controller) { showLogs = false }
     var showVault by remember { mutableStateOf(false) }
@@ -162,6 +166,13 @@ fun ChatScreen(
                             onClick = {
                                 menu = false
                                 showModel = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("YouTube Music (test)") },
+                            onClick = {
+                                menu = false
+                                showYouTube = true
                             },
                         )
                         DropdownMenuItem(
@@ -419,6 +430,12 @@ private fun Reply(message: ChatMessage, waiting: String?, controller: ChatContro
                     onReplace = { controller.answerSimilar(message.id, card.id, replace = true) },
                     onKeep = { controller.answerSimilar(message.id, card.id, replace = false) },
                 )
+                is Card.Alarm -> AlarmCard(
+                    card,
+                    onSet = { controller.answerAlarm(message.id, card.id, set = true) },
+                    onCancel = { controller.answerAlarm(message.id, card.id, set = false) },
+                    onShow = controller::showAlarms,
+                )
                 is Card.Recording -> RecordingCard(
                     card,
                     onDelete = { controller.answerRecording(message.id, card.id, delete = true) },
@@ -631,6 +648,27 @@ private fun DuplicateCard(card: Card.Duplicate, onOpen: () -> Unit, onAdd: () ->
             ProposalStatus.PENDING -> TextButton(onClick = onAdd, contentPadding = PaddingValues(0.dp)) { Text("Add it again") }
             ProposalStatus.APPLIED -> Outcome("Added again")
             else -> Outcome("Not added, because the note is gone.")
+        }
+    }
+}
+
+@Composable
+private fun AlarmCard(card: Card.Alarm, onSet: () -> Unit, onCancel: () -> Unit, onShow: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    CardFrame(colors.primary, "Alarm") {
+        Text(AlarmForm.describe(card, LocalDate.now()), style = MaterialTheme.typography.titleMedium)
+        if (card.label.isNotEmpty()) Text(card.label)
+        when (card.status) {
+            ProposalStatus.PENDING -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onSet) { Text("Set alarm") }
+                OutlinedButton(onClick = onCancel) { Text("Cancel") }
+            }
+            ProposalStatus.APPLIED -> {
+                Outcome("Sent to the Clock app")
+                TextButton(onClick = onShow, contentPadding = PaddingValues(0.dp)) { Text("Open Clock") }
+            }
+            ProposalStatus.DECLINED -> Outcome("Not set")
+            ProposalStatus.OUTDATED -> Outcome("Not set. The time has passed, or the Clock app did not take it. Ask again to try once more.")
         }
     }
 }

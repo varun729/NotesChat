@@ -124,6 +124,15 @@ sealed interface Card {
         val status: ProposalStatus = ProposalStatus.PENDING,
     ) : Card
 
+    /** An alarm for the phone's clock, for [at] or, with [days], every week. Android can't take one back, so the user confirms it first. */
+    data class Alarm(
+        override val id: String,
+        val at: java.time.LocalDateTime,
+        val days: List<java.time.DayOfWeek>,
+        val label: String,
+        val status: ProposalStatus = ProposalStatus.PENDING,
+    ) : Card
+
     /** Recordings that no note uses any more. Their files stay until the user answers this card. */
     data class Recording(
         override val id: String,

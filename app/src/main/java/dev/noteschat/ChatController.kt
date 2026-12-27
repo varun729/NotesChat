@@ -2,19 +2,23 @@ package dev.noteschat
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
 import android.os.Environment
-import dev.noteschat.core.Log
+import android.provider.AlarmClock
 import dev.noteschat.core.Agent
+import dev.noteschat.core.AlarmAnswer
+import dev.noteschat.core.AlarmForm
 import dev.noteschat.core.Card
 import dev.noteschat.core.Change
 import dev.noteschat.core.ChangeApplier
 import dev.noteschat.core.Confirmation
 import dev.noteschat.core.Consolidation
 import dev.noteschat.core.Drift
-import dev.noteschat.core.EventLine
 import dev.noteschat.core.EditableNotes
+import dev.noteschat.core.EventLine
 import dev.noteschat.core.InstructionStore
 import dev.noteschat.core.Kind
+import dev.noteschat.core.Log
 import dev.noteschat.core.Names
 import dev.noteschat.core.Note
 import dev.noteschat.core.ProposalStatus
@@ -935,13 +939,16 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             )
             _kind.value = null
             trying(foreground)
-            Agent(
+            val alarm = alarmIn(text, earlier, gemma)
+            alarm?.card?.let { card -> edit(reply.id) { it.copy(cards = it.cards + card) } }
+            if (alarm != null && !alarm.rest) alarm.text
+            else Agent(
                 gemma, store, meaning, decider = gemma, room = gemma.which.room, asker = gemma,
                 agenda = phoneCalendar.takeIf { withCalendar }, links = db.links.takeIf { withCalendar },
             ).run(
                 message = text,
                 now = LocalDateTime.now(),
-                events = heard,
+                events = heard + if (alarm == null) emptyList() else listOf("The app has already taken care of the alarm in this message. Handle only the rest, and do not save the alarm."),
                 pending = pending,
                 newId = { UUID.randomUUID().toString() },
                 recording = recording,
@@ -955,7 +962,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                     refreshNotes()
                 },
                 onText = { partial -> edit(reply.id, save = false) { it.copy(text = partial) } },
-            ).also {
+            ).let { if (alarm == null) it else "$it\n\n${alarm.text}" }.also {
                 _speed.value = "Decided in %.1f s, first output after %.1f s, finished in %.1f s"
                     .format(gemma.decisionSeconds, gemma.firstOutputSeconds, gemma.turnSeconds)
             }
@@ -975,12 +982,68 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         if (withCalendar && kind == Kind.QUESTION) suggestAfterCalendarChanges(reply.id, pending)
     }
 
+    private suspend fun alarmIn(text: String, earlier: List<ChatMessage>, gemma: GemmaEngine): AlarmAnswer? {
+        // "At 6" after "At what time?" belongs to the message before.
+        val asked = earlier.lastOrNull()?.takeIf { !it.fromUser && it.text.endsWith(AlarmForm.ASK_TIME) && text.any(Char::isDigit) }
+        val message = if (asked == null) text else "${earlier.lastOrNull { it.fromUser }?.text.orEmpty()}. $text"
+        if (!AlarmForm.mayBe(message)) return null
+        return AlarmForm(gemma).read(message, LocalDateTime.now()) { UUID.randomUUID().toString() }.also { Log.i(TAG, "Alarm in \"$message\": $it") }
+    }
+
+    /** The only way to an alarm: a pending card and the user's answer to it. */
+    fun answerAlarm(messageId: Long, cardId: String, set: Boolean) {
+        scope.launch { decideAlarm(messageId, cardId, set) }
+    }
+
+    private fun decideAlarm(messageId: Long, cardId: String, set: Boolean) = edit(messageId) { message ->
+        message.copy(cards = message.cards.map { card ->
+            if (card !is Card.Alarm || card.id != cardId || card.status != ProposalStatus.PENDING) card
+            else card.copy(status = when {
+                !set -> ProposalStatus.DECLINED
+                AlarmForm.stillRight(card, LocalDateTime.now()) && sendToClock(card) -> ProposalStatus.APPLIED
+                else -> ProposalStatus.OUTDATED
+            })
+        })
+    }
+
+    private fun sendToClock(card: Card.Alarm): Boolean = openClock(
+        Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, card.at.hour).putExtra(AlarmClock.EXTRA_MINUTES, card.at.minute)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true).apply {
+                if (card.label.isNotEmpty()) putExtra(AlarmClock.EXTRA_MESSAGE, card.label)
+                // Sunday is 1 there, and 7 here.
+                if (card.days.isNotEmpty()) putIntegerArrayListExtra(AlarmClock.EXTRA_DAYS, ArrayList(card.days.map { it.value % 7 + 1 }))
+            },
+    )
+
+    fun showAlarms() {
+        openClock(Intent(AlarmClock.ACTION_SHOW_ALARMS))
+    }
+
+    private fun openClock(intent: Intent): Boolean = try {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Log.i(TAG, "Sent to the clock: ${intent.action}")
+        true
+    } catch (e: RuntimeException) { // No clock app, or it does not take alarms from others.
+        Log.e(TAG, "The clock did not take it", e)
+        false
+    }
+
     /** Handles a plain typed "yes" or "no" to the changes under the latest reply, without the model. */
     private fun answerConfirmation(text: String, earlier: List<ChatMessage>): Boolean {
         val answer = Confirmation.parse(text) ?: return false
         val last = earlier.lastOrNull()?.takeIf { !it.fromUser } ?: return false
         val waiting = last.cards.filterIsInstance<Card.Proposal>().filter { it.status == ProposalStatus.PENDING }
         if (waiting.isEmpty()) {
+            last.cards.filterIsInstance<Card.Alarm>().singleOrNull { it.status == ProposalStatus.PENDING }?.let { alarm ->
+                decideAlarm(last.id, alarm.id, answer != Confirmation.Answer.NO)
+                val done = _messages.value.first { it.id == last.id }.cards.filterIsInstance<Card.Alarm>().first { it.id == alarm.id }
+                add(db.insertMessage(false, when (done.status) {
+                    ProposalStatus.APPLIED -> "I sent the alarm to your clock."
+                    ProposalStatus.DECLINED -> "Okay, no alarm was set."
+                    else -> "The alarm was not set. Please see the card above."
+                }))
+                return true
+            }
             if (last.cards.any { it is Card.Plan && it.status == ProposalStatus.PENDING }) {
                 add(db.insertMessage(false, "Please use the buttons under the plan, so that exactly what you see there is done."))
                 return true

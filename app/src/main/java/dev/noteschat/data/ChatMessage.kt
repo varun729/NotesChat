@@ -43,6 +43,8 @@ object CardJson {
         is Card.Similar -> JSONObject().put("type", "similar").put("id", card.id).put("note", card.noteId).put("title", card.noteTitle)
             .put("line", card.old.number).put("old", card.old.text).put("newNote", card.newNoteId).put("new", card.new)
             .put("status", card.status.name)
+        is Card.Alarm -> JSONObject().put("type", "alarm").put("id", card.id).put("at", "${card.at}")
+            .put("days", JSONArray(card.days.map { it.name })).put("label", card.label).put("status", card.status.name)
         is Card.Recording -> JSONObject().put("type", "recording").put("id", card.id)
             .put("names", JSONArray(card.names)).put("status", card.status.name)
         is Card.Proposal -> encode(card.change).put("id", card.id).put("status", card.status.name).put("reason", card.reason)
@@ -100,6 +102,10 @@ object CardJson {
         if (o.getString("type") == "recording") {
             val names = o.getJSONArray("names").let { a -> (0 until a.length()).map(a::getString) }
             return Card.Recording(id, names, ProposalStatus.valueOf(o.getString("status")))
+        }
+        if (o.getString("type") == "alarm") {
+            val days = o.getJSONArray("days").let { a -> (0 until a.length()).map { java.time.DayOfWeek.valueOf(a.getString(it)) } }
+            return Card.Alarm(id, java.time.LocalDateTime.parse(o.getString("at")), days, o.getString("label"), ProposalStatus.valueOf(o.getString("status")))
         }
         val note = o.getLong("note")
         val title = o.getString("title")

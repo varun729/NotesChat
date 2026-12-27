@@ -99,6 +99,16 @@ Measured with Gemma and reasoning, on two CPU cores, one run each (`scripts/benc
 | 35 requests about events and reminders (`calendar.txt`), version 0.14 | 35 |
 | The 54 requests below, with a calendar connected | 50 (51 without) |
 
+## Alarms
+
+"Set an alarm for 6 am", "wake me in 20 minutes", "alarm at 6:30 on weekdays" or "subah 6 baje jaga dena" makes a card. *Set alarm* on it sends the alarm to the phone's Clock app. It waits for that tap because Android lets no app take an alarm back, see the alarms that exist, or change them. A single alarm can be at most 24 hours away, since Android passes on only the hour and minute. For later days the app suggests a calendar reminder.
+
+`core/AlarmForm` finds out the details with short questions to the model, like `WhenForm`, so the chat's prompt does not get longer. There is no tool for alarms.
+
+## YouTube Music (test)
+
+A first step only: *YouTube Music (test)* in the menu signs in with Google and lists your playlists through the official YouTube Data API. The permission it asks for (`youtube.readonly`) can't change anything. The app does not store or log the sign-in. It needs a Google Cloud project with that API switched on, and an Android OAuth client for the package name and signing key shown there. A fork needs its own.
+
 ## Logs
 
 The app logs what it does: each message, what the model asked for and got, errors, and why Android last ended the app. The newest 100 MB stay in the app's own storage. They are not backed up, and uninstalling the app deletes them. *Logs* in the menu saves a copy as a zip file or deletes them. They contain your messages and parts of your notes and calendar, and the app sends them nowhere.
@@ -225,7 +235,7 @@ The model is unloaded after five minutes in the background. The time taken by th
 
 ## Privacy
 
-Internet access is used only for the model downloads. If you connect a calendar that is in a Google account, Google gets the title, time and place of each entry through Android's own syncing, and nothing else from your notes. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off. **Export** in the notes list shares the text of all notes, without the recordings. Uninstalling the app deletes the instructions, the chat, the models and any notes still in the app, but nothing in the vault.
+Internet access is used only for the model downloads, and for YouTube if you connect it. If you connect a calendar that is in a Google account, Google gets the title, time and place of each entry through Android's own syncing, and nothing else from your notes. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off. **Export** in the notes list shares the text of all notes, without the recordings. Uninstalling the app deletes the instructions, the chat, the models and any notes still in the app, but nothing in the vault.
 
 ## License
 

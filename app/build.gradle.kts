@@ -14,8 +14,8 @@ android {
         applicationId = "dev.noteschat"
         minSdk = 34
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.14"
+        versionCode = 17
+        versionName = "0.15"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -71,6 +71,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.core.ktx)
     implementation(libs.coroutines.android)
+    implementation(libs.play.auth)
     testImplementation(libs.junit)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test)

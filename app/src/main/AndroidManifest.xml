@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Used only for the one-time model download. -->
+    <!-- Used for the model downloads, and for YouTube if the user connects it. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Used only while the user is speaking a note. The sound is stored only if the user asks to keep it, and never sent. -->
@@ -13,6 +13,9 @@
 
     <!-- Used only while a message is answered, so that the reply goes on if the user leaves the app. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+
+    <!-- Lets the app send an alarm to the clock, after the user confirms it. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <!-- Used only if the user connects the calendar. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />

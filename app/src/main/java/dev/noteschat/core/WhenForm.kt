@@ -44,14 +44,14 @@ class WhenForm(private val asker: Asker) {
         if (!yes(ask, "Does the message say a day or a date, such as tomorrow, Monday or 5 May?")) return null
         val none = if (change) "same day" else "no day"
         val names = DayOfWeek.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }
-        return when (val day = pick(ask, "Which day does the message give?", listOf("today", "tomorrow", "day after tomorrow") + names + listOf("a date", "another day", none))) {
+        return when (val day = Options.pick(ask, "Which day does the message give?", listOf("today", "tomorrow", "day after tomorrow") + names + listOf("a date", "another day", none))) {
             "today" -> today
             "tomorrow" -> today.plusDays(1)
             "day after tomorrow" -> today.plusDays(2)
             "a date" -> date(ask, today)
             "another day" -> {
                 val days = (0L..14L).map(today::plusDays)
-                pick(ask, "Which of these days is it?", days.map { it.format(LISTED) } + "none of these")?.let { shown -> days.find { it.format(LISTED) == shown } }
+                Options.pick(ask, "Which of these days is it?", days.map { it.format(LISTED) } + "none of these")?.let { shown -> days.find { it.format(LISTED) == shown } }
             }
             null, none -> null
             // On a Sunday, "on Sunday" is not today. A weekday that the user has not written is made up.
@@ -60,35 +60,23 @@ class WhenForm(private val asker: Asker) {
     }
 
     private suspend fun date(ask: suspend (String) -> String, today: LocalDate): LocalDate? {
-        val day = pick(ask, "Which day of the month?", (1..31).map { "$it" })?.toInt() ?: return null
+        val day = Options.pick(ask, "Which day of the month?", (1..31).map { "$it" })?.toInt() ?: return null
         val months = Month.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }
-        val month = pick(ask, "Which month?", months)?.let { months.indexOf(it) + 1 } ?: return null
-        val year = pick(ask, "Which year?", listOf("${today.year}", "${today.year + 1}", "not said"))?.toIntOrNull()
+        val month = Options.pick(ask, "Which month?", months)?.let { months.indexOf(it) + 1 } ?: return null
+        val year = Options.pick(ask, "Which year?", listOf("${today.year}", "${today.year + 1}", "not said"))?.toIntOrNull()
         fun on(year: Int) = runCatching { LocalDate.of(year, month, day) }.getOrNull()
         return if (year != null) on(year) else on(today.year)?.takeIf { it >= today } ?: on(today.year + 1)
     }
 
     private suspend fun time(ask: suspend (String) -> String, which: String): LocalTime? {
-        val hour = pick(ask, "On a 12-hour clock, which is the hour of the $which time?", (1..12).map { "$it" } + "no time given")?.toIntOrNull() ?: return null
-        val minute = pick(ask, "Which are the minutes of the $which time?", listOf("00", "15", "30", "45", "other"))
-            .let { if (it == "other") pick(ask, "Which minute exactly?", MINUTES) else it }?.toInt() ?: 0
-        val half = pick(ask, "Is the $which time am or pm? If the message does not say, choose what is usual for this.", listOf("am", "pm")) ?: return null
+        val hour = Options.pick(ask, "On a 12-hour clock, which is the hour of the $which time?", (1..12).map { "$it" } + "no time given")?.toIntOrNull() ?: return null
+        val minute = Options.pick(ask, "Which are the minutes of the $which time?", listOf("00", "15", "30", "45", "other"))
+            .let { if (it == "other") Options.pick(ask, "Which minute exactly?", MINUTES) else it }?.toInt() ?: 0
+        val half = Options.pick(ask, "Is the $which time am or pm? If the message does not say, choose what is usual for this.", listOf("am", "pm")) ?: return null
         return LocalTime.of(hour % 12 + if (half == "pm") 12 else 0, minute)
     }
 
-    private suspend fun yes(ask: suspend (String) -> String, question: String) = pick(ask, question, listOf("yes", "no")) != "no"
-
-    /** The first answer that is one of the options. A model may add words around it. */
-    private suspend fun pick(ask: suspend (String) -> String, question: String, options: List<String>): String? {
-        val said = ask("$question\nOptions: ${options.joinToString(", ")}").lowercase().trim().trim('.', '"', '*', '\'')
-        val found = options.find { it.lowercase() == said }
-            ?: options.filter { it.toIntOrNull() != null && it.toInt() == said.toIntOrNull() }.singleOrNull()
-            // "40" is a good answer to the minutes, even if it should have been "other".
-            ?: MINUTES.find { "other" in options && it == said }
-            ?: options.sortedByDescending { it.length }.firstOrNull { Regex("(?<![\\p{L}\\d])${Regex.escape(it.lowercase())}(?![\\p{L}\\d])").containsMatchIn(said) }
-        Log.d("WhenForm", "$question $said -> $found")
-        return found
-    }
+    private suspend fun yes(ask: suspend (String) -> String, question: String) = Options.pick(ask, question, listOf("yes", "no")) != "no"
 
     /** Where the user's own words leave no doubt, they decide. */
     private fun checked(asked: When, message: String, today: LocalDate, about: String?, change: Entry?): When {
@@ -109,5 +97,22 @@ class WhenForm(private val asker: Asker) {
         val NOW: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
         val LISTED: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
         val span = Regex("(?i)\\d.*\\b(to|till|until|se|tak)\\b.*\\d|\\d ?[-–] ?\\d|तक")
+    }
+}
+
+/** Questions with options to choose from. */
+object Options {
+    private val minutes = (0..59).map { "%02d".format(it) }
+
+    /** The first answer that is one of the options. A model may add words around it. */
+    suspend fun pick(ask: suspend (String) -> String, question: String, options: List<String>): String? {
+        val said = ask("$question\nOptions: ${options.joinToString(", ")}").lowercase().trim().trim('.', '"', '*', '\'')
+        val found = options.find { it.lowercase() == said }
+            ?: options.filter { it.toIntOrNull() != null && it.toInt() == said.toIntOrNull() }.singleOrNull()
+            // "40" is a good answer to the minutes, even if it should have been "other".
+            ?: minutes.find { "other" in options && it == said }
+            ?: options.sortedByDescending { it.length }.firstOrNull { Regex("(?<![\\p{L}\\d])${Regex.escape(it.lowercase())}(?![\\p{L}\\d])").containsMatchIn(said) }
+        Log.d("Options", "$question $said -> $found")
+        return found
     }
 }

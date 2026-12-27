@@ -260,6 +260,11 @@ object DateCheck {
 
     fun namesWeekday(text: String) = weekdays.values.any { it.containsMatchIn(text) }
 
+    /** The weekdays in the text, also short ones. Only for text that is known to name days, because "sun" is a word too. */
+    fun weekdaysIn(text: String): List<DayOfWeek> = DayOfWeek.entries.filter { day ->
+        weekdays.getValue(day).containsMatchIn(text) || Regex("(?i)\\b${day.name.take(3)}(${day.name.drop(3)}|s|${day.name.drop(3).take(1)}|${day.name.drop(3).take(2)})?s?\\b").containsMatchIn(text)
+    }
+
     /** Whether the time says which half of the day it is in, as "5 pm" and "17:00" do. */
     fun namesHalf(message: String) = half.containsMatchIn(message)
 
