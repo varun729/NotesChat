@@ -168,6 +168,8 @@ object DateCheck {
     fun daytime(time: LocalTime, message: String): LocalTime =
         if (time.hour in 1..5 && !early.containsMatchIn(message)) time.plusHours(12) else time
 
+    fun mayBeEvening(message: String) = !early.containsMatchIn(message)
+
     /** What is wrong with [date], for the model, or null. */
     fun problem(date: LocalDate, message: String, today: LocalDate): String? {
         var rest = message

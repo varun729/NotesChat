@@ -158,7 +158,8 @@ class NoteTools(
         val title = args.text("title").oneLine().take(80)
         val remind = args["remind"]?.toString().equals("true", ignoreCase = true) && DateCheck.asksReminder(userMessage)
         val date = date(args) ?: fail("date is missing")
-        val given = time(args, "time")
+        // At one in the afternoon, "at 6" is this evening.
+        val given = time(args, "time")?.let { if (date == today && it.hour in 1..11 && it <= now.toLocalTime() && DateCheck.mayBeEvening(userMessage)) it.plusHours(12) else it }
         // A reminder needs a time to alert at. The card shows which one it got.
         val time = given ?: if (remind) (if (date == today && now.hour >= 9) now.toLocalTime().withMinute(0).plusHours(1) else LocalTime.of(9, 0)) else null
         val start = date.atTime(time ?: LocalTime.MIDNIGHT)
