@@ -569,7 +569,7 @@ class ScreenTest {
         assertEquals(listOf(5L, 6L), seen(false, question)) // The answer needs its question.
         NotesDb(context).insertMessage(true, "hello")
         val controller = ChatController(context)
-        compose.setContent { AppTheme { Surface { dev.noteschat.ui.Composer(true, false, controller) } } }
+        compose.setContent { AppTheme { Surface { androidx.compose.foundation.layout.Column { dev.noteschat.ui.Composer(true, false, controller) } } } }
         waitFor("New task each time")
         shot("24-new-task")
         compose.onNodeWithText("New task each time").performClick()
@@ -595,7 +595,7 @@ class ScreenTest {
         db.insertMessage(true, "dentist tomorrow at 5")
         db.insertMessage(false, "")
         val controller = ChatController(context)
-        compose.waitUntil(10_000) { controller.messages.value.size == 2 }
+        compose.waitUntil(10_000) { controller.draft.value.isNotEmpty() && controller.messages.value.last().text.isNotEmpty() }
         assertTrue("closed before this was finished" in controller.messages.value.last().text)
         assertEquals("dentist tomorrow at 5", controller.draft.value)
         db.insertMessage(true, "and a haircut")
