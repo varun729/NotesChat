@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -55,6 +56,14 @@ internal fun Composer(ready: Boolean, busy: Boolean, controller: ChatController)
         if (granted) controller.listen() else controller.microphoneRefused()
     }
     val draft by controller.draft.collectAsState()
+    val useEarlier by controller.useEarlier.collectAsState()
+    val messages by controller.messages.collectAsState()
+    if (messages.isNotEmpty() && voice == VoiceState.Idle) FilterChip(
+        selected = useEarlier,
+        onClick = { controller.useEarlierMessages(!useEarlier) },
+        label = { Text(if (useEarlier) "Uses earlier messages" else "New task each time") },
+        modifier = Modifier.padding(start = 16.dp),
+    )
     InputBar(
         text = draft,
         onText = controller::write,

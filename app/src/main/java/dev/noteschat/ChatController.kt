@@ -25,11 +25,11 @@ import dev.noteschat.core.ProposalStatus
 import dev.noteschat.core.Recordings
 import dev.noteschat.core.Similar
 import dev.noteschat.core.Speech
-import dev.noteschat.core.Tasks
 import dev.noteschat.core.VaultNotes
 import dev.noteschat.core.WithInstructions
 import dev.noteschat.core.describe
 import dev.noteschat.data.ChatMessage
+import dev.noteschat.data.contextOf
 import dev.noteschat.data.NotesDb
 import dev.noteschat.data.PhoneCalendar
 import dev.noteschat.llm.GemmaEngine
@@ -213,6 +213,16 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     /** A recording that goes with the next message. It is a file, so it outlives the app being closed. */
     val recording: StateFlow<File?> = _recording.asStateFlow()
     val player = Player(context)
+    private val _useEarlier = MutableStateFlow(settings.getBoolean(EARLIER, false))
+
+    /** Whether the model sees the messages before the next one. If not, each message is a task of its own. */
+    val useEarlier: StateFlow<Boolean> = _useEarlier.asStateFlow()
+
+    fun useEarlierMessages(on: Boolean) {
+        settings.edit().putBoolean(EARLIER, on).commit()
+        _useEarlier.value = on
+    }
+
     private val _draft = MutableStateFlow(settings.getString(DRAFT, "").orEmpty())
 
     /** The text in the input box. It stays when the user goes to another screen or the app is closed. */
@@ -1010,11 +1020,6 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         )
     }
 
-    private val tasks = Tasks(
-        load = { settings.getString(TASK, "").orEmpty() to settings.getLong(TASK_FROM, 0) },
-        save = { stamp, from -> settings.edit().putString(TASK, stamp).putLong(TASK_FROM, from).commit() },
-    )
-
     private suspend fun answer(text: String, earlier: List<ChatMessage>, recording: String?) = engineLock.withLock {
         val reply = db.insertMessage(false, "")
         add(reply)
@@ -1024,16 +1029,9 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             return@withLock
         }
         if (stopRequested) return@withLock edit(reply.id) { it.copy(text = "Stopped. Nothing was saved or changed.") }
-        val mine = _messages.value.last { it.fromUser }.id
-        val from = try {
-            tasks.startOf(mine, store.all(), _instructions.value)
-        } catch (e: Exception) {
-            Log.w(TAG, "The notes were not compared, so this counts as a new task", e)
-            mine
-        }
-        val isNew = from == mine
-        // What a finished task said and did must not mix with a new one.
-        val task = earlier.filter { it.id >= from }.takeLast(4)
+        // A finished task must not mix with a new one, so the model sees nothing of it.
+        val task = contextOf(earlier, _useEarlier.value)
+        val isNew = task.isEmpty()
         if (isNew) gemma.reset()
         val heard = synchronized(events) { events.toList().also { events.clear() } }.takeUnless { isNew }.orEmpty()
         val pending = earlier.flatMap { it.cards }.filterIsInstance<Card.Proposal>()
@@ -1478,8 +1476,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val TRYING = "trying"
         const val PRECISE = "precise"
         const val TRYING_PRECISE = "trying_precise"
-        const val TASK = "task"
-        const val TASK_FROM = "task_from"
+        const val EARLIER = "use_earlier"
         const val VAULT = "vault"
         const val INSTRUCTIONS = "text"
         const val NAMES = "names"

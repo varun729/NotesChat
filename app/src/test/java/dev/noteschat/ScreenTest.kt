@@ -559,6 +559,24 @@ class ScreenTest {
         shot("9-note")
     }
 
+    @Test fun `each message is a new task unless the user wants it otherwise`() {
+        fun said(id: Long, user: Boolean, text: String, vararg cards: Card) = dev.noteschat.data.ChatMessage(id, user, text, cards.toList(), 0)
+        val chat = listOf(said(1, true, "a"), said(2, false, "b"), said(3, true, "add milk"), said(4, false, "Saved.", Card.Duplicate("d", 1, "N", "x")))
+        fun seen(on: Boolean, messages: List<dev.noteschat.data.ChatMessage>) = dev.noteschat.data.contextOf(messages, on).map { it.id }
+        assertEquals(emptyList<Long>(), seen(false, chat))
+        assertEquals(listOf(1L, 2L, 3L, 4L), seen(true, chat))
+        val question = chat + said(5, true, "move it") + said(6, false, "Which one do you mean?\n\n" + dev.noteschat.core.Agent.NOTHING_DONE)
+        assertEquals(listOf(5L, 6L), seen(false, question)) // The answer needs its question.
+        NotesDb(context).insertMessage(true, "hello")
+        val controller = ChatController(context)
+        compose.setContent { AppTheme { Surface { dev.noteschat.ui.Composer(true, false, controller) } } }
+        waitFor("New task each time")
+        shot("24-new-task")
+        compose.onNodeWithText("New task each time").performClick()
+        waitFor("Uses earlier messages")
+        assertTrue(ChatController(context).useEarlier.value)
+    }
+
     @Test fun `the text in the input box stays until the message is stored`() {
         val controller = ChatController(context)
         controller.write("half a thought")

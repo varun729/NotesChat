@@ -1,5 +1,6 @@
 package dev.noteschat.data
 
+import dev.noteschat.core.Agent
 import dev.noteschat.core.Card
 import dev.noteschat.core.Change
 import dev.noteschat.core.Consolidation
@@ -19,6 +20,16 @@ data class ChatMessage(
     val cards: List<Card>,
     val createdAt: Long,
 )
+
+/**
+ * The messages that the model sees together with the next one: the last few if the user wants that, and otherwise none.
+ * The exception is a question that the app has just asked, because "the blue one" means nothing without it.
+ */
+fun contextOf(earlier: List<ChatMessage>, useEarlier: Boolean): List<ChatMessage> {
+    if (useEarlier) return earlier.takeLast(4)
+    val last = earlier.lastOrNull()?.takeIf { !it.fromUser && it.cards.isEmpty() } ?: return emptyList()
+    return if (last.text.removeSuffix(Agent.NOTHING_DONE).trimEnd().endsWith('?')) earlier.takeLast(2) else emptyList()
+}
 
 /** Stores cards with their message, so an unanswered confirmation is still there after a restart. */
 object CardJson {
