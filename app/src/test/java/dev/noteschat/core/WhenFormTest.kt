@@ -116,6 +116,13 @@ class WhenFormTest {
         assertEquals("It is mango-4471.", turn("guest wifi password?", "question", ModelReply("It is mango-4471.", emptyList())))
     }
 
+    @Test fun `a change that waits is not called done`() {
+        notes.seed("Dentist", "Tuesday")
+        val delete = call("delete_note", "note_id" to 1)
+        assertEquals("Please confirm or cancel the change below.", turn("cancel the dentist", "delete", delete, ModelReply("The dentist appointment has been cancelled.", emptyList())))
+        assertEquals("The app is asking for confirmation to cancel it.", turn("cancel the dentist", "delete", delete, ModelReply("The app is asking for confirmation to cancel it.", emptyList())))
+    }
+
     @Test fun `it stops after three refusals`() {
         val bad = call("append_to_note", "note_id" to 99, "text" to "milk")
         turn("milk", "save", bad, bad, bad)

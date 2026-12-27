@@ -137,7 +137,7 @@ class Agent(
         }
         // It also sometimes says "added" or "deleted" about a change that still waits for the user.
         val said = readable(reply.text.trim()).takeUnless { nothingDone && claims.containsMatchIn(it) || Kind.entries.any { k -> k.word == it.lowercase() } || brokenCall.containsMatchIn(it) || thinking.containsMatchIn(it) }
-            ?.takeUnless { proposals > 0 && added == 0 && !waits.containsMatchIn(it) }
+            ?.takeUnless { proposals > 0 && added == 0 && (!waits.containsMatchIn(it) || finished.containsMatchIn(it)) }
         val answer = said.orEmpty().ifEmpty {
             when {
                 proposals > 0 -> "Please confirm or cancel the change below."
@@ -241,6 +241,7 @@ class Agent(
         private val noteNumber = Regex("(?i)\\[note (\\d{1,9})]|\\bnote (\\d{1,9})\\b|नोट (\\d{1,9})")
         private val eventAside = Regex("(?i) \\(event (id )?\\d{1,9}\\)")
         private val eventNumber = Regex("(?i)\\[event (\\d{1,9})]")
+        private val finished = Regex("(?i)\\b(has|have|is|are|was) (now |been |now been )?(cancell?ed|deleted|removed|moved|changed|updated|marked|renamed)\\b|(ho gay[aie]|kar di[ya]+)( gay[aie])? ?(hai|hain)?[.!]?$")
         private val waits = Regex("(?i)confirm|cancel|approv|wait|pending|before|ask")
         private val claims = Regex("(?i)\\b(saved|added|noted|recorded|updated|changed|deleted|removed|renamed|kar diy[ae]|kar di|likh diya|hata diy[ae])\\b")
         /** A tool call that came out as text, so that it did not run. */

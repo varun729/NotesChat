@@ -96,7 +96,7 @@ Measured with Gemma and reasoning, on two CPU cores, one run each (`scripts/benc
 
 | | Right |
 |---|---|
-| 33 requests about events and reminders (`calendar.txt`) | 32 |
+| 35 requests about events and reminders (`calendar.txt`), version 0.14 | 35 |
 | The 54 requests below, with a calendar connected | 50 (51 without) |
 
 ## Logs
