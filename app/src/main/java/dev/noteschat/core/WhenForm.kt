@@ -1,0 +1,105 @@
+package dev.noteschat.core
+
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.Month
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/**
+ * Puts short questions to the model, away from the chat. Each interview is a small conversation of its own.
+ * That matters on the phone: with 16-bit numbers the GPU mixes up digits after about 2,048 tokens.
+ */
+interface Asker {
+    suspend fun <T> interview(intro: String, questions: suspend (suspend (String) -> String) -> T): T
+}
+
+/** What a message says about time. Null is what it does not say. */
+data class When(val date: LocalDate?, val time: LocalTime?, val end: LocalTime?)
+
+/** Asks for the day and time piece by piece, with options to pick from, instead of a whole date that a small model gets wrong. */
+class WhenForm(private val asker: Asker) {
+
+    /** With [about], only that part of the message counts. With [change], it is about moving that entry. */
+    suspend fun fill(message: String, now: LocalDateTime, about: String? = null, change: Entry? = null): When {
+        val intro = buildString {
+            append("Read this message from a user.\nMessage: \"${message.take(1500)}\"\n")
+            append("It is now ${now.format(NOW)}. ")
+            append("In Hindi: aaj is today, kal is tomorrow, parso is the day after tomorrow, subah is morning, dopahar is noon, shaam is evening, raat is night, baje is o'clock.\n")
+            if (change != null) append("The user wants to change \"${change.title}\", which is on ${change.whenText}. The questions are about the new day and time, not the old one.\n")
+            else if (about != null) append("The questions are only about this part: \"${about.take(200)}\"\n")
+            append("Answer every question with one of its options and nothing else.\n\n")
+        }
+        val asked = asker.interview(intro) { ask ->
+            When(day(ask, now.toLocalDate(), change != null), time(ask, "start"), if (span.containsMatchIn(message)) time(ask, "end") else null)
+        }
+        return checked(asked, message, now.toLocalDate(), about, change).also { Log.i("WhenForm", "asked: $asked, used: $it") }
+    }
+
+    private suspend fun day(ask: suspend (String) -> String, today: LocalDate, change: Boolean): LocalDate? {
+        val none = if (change) "same day" else "no day"
+        val names = DayOfWeek.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }
+        return when (val day = pick(ask, "Which day does the message give?", listOf("today", "tomorrow", "day after tomorrow") + names + listOf("a date", "another day", none))) {
+            "today" -> today
+            "tomorrow" -> today.plusDays(1)
+            "day after tomorrow" -> today.plusDays(2)
+            "a date" -> date(ask, today)
+            "another day" -> {
+                val days = (0L..14L).map(today::plusDays)
+                pick(ask, "Which of these days is it?", days.map { it.format(LISTED) } + "none of these")?.let { shown -> days.find { it.format(LISTED) == shown } }
+            }
+            null, none -> null
+            // On a Sunday, "on Sunday" is not today.
+            else -> (1L..7L).map(today::plusDays).first { it.dayOfWeek == DayOfWeek.entries[names.indexOf(day)] }
+        }
+    }
+
+    private suspend fun date(ask: suspend (String) -> String, today: LocalDate): LocalDate? {
+        val day = pick(ask, "Which day of the month?", (1..31).map { "$it" })?.toInt() ?: return null
+        val months = Month.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }
+        val month = pick(ask, "Which month?", months)?.let { months.indexOf(it) + 1 } ?: return null
+        val year = pick(ask, "Which year?", listOf("${today.year}", "${today.year + 1}", "not said"))?.toIntOrNull()
+        fun on(year: Int) = runCatching { LocalDate.of(year, month, day) }.getOrNull()
+        return if (year != null) on(year) else on(today.year)?.takeIf { it >= today } ?: on(today.year + 1)
+    }
+
+    private suspend fun time(ask: suspend (String) -> String, which: String): LocalTime? {
+        val hour = pick(ask, "On a 12-hour clock, which is the hour of the $which time?", (1..12).map { "$it" } + "no time given")?.toIntOrNull() ?: return null
+        val minute = pick(ask, "Which are the minutes of the $which time?", listOf("00", "15", "30", "45", "other"))
+            .let { if (it == "other") pick(ask, "Which minute exactly?", (0..59).map { m -> "%02d".format(m) }) else it }?.toInt() ?: 0
+        val half = pick(ask, "Is the $which time am or pm? If the message does not say, choose what is usual for this.", listOf("am", "pm")) ?: return null
+        return LocalTime.of(hour % 12 + if (half == "pm") 12 else 0, minute)
+    }
+
+    /** The first answer that is one of the options. A model may add words around it. */
+    private suspend fun pick(ask: suspend (String) -> String, question: String, options: List<String>): String? {
+        val said = ask("$question\nOptions: ${options.joinToString(", ")}").lowercase().trim().trim('.', '"', '*', '\'')
+        val found = options.find { it.lowercase() == said }
+            ?: options.filter { it.toIntOrNull() != null && it.toInt() == said.toIntOrNull() }.singleOrNull()
+            ?: options.sortedByDescending { it.length }.firstOrNull { Regex("(?<![\\p{L}\\d])${Regex.escape(it.lowercase())}(?![\\p{L}\\d])").containsMatchIn(said) }
+        Log.d("WhenForm", "$question $said -> $found")
+        return found
+    }
+
+    /** Where the user's own words leave no doubt, they decide. */
+    private fun checked(asked: When, message: String, today: LocalDate, about: String?, change: Entry?): When {
+        if (about != null) return asked
+        val day = DateCheck.day(message, today)?.takeUnless { change != null && it == change.start.toLocalDate() }
+        val clock = DateCheck.clockTime(message)?.let(LocalTime::parse)
+        val time = when {
+            clock == null -> asked.time
+            // "At 6" does not say which half of the day, so that part comes from the model.
+            !DateCheck.namesHalf(message) && asked.time != null && asked.time.hour % 12 == clock.hour % 12 && asked.time.minute == clock.minute -> asked.time
+            else -> clock
+        }
+        return When(day ?: asked.date, time, asked.end)
+    }
+
+    private companion object {
+        val NOW: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, h:mm a", Locale.ENGLISH)
+        val LISTED: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
+        val span = Regex("(?i)\\d.*\\b(to|till|until|se|tak)\\b.*\\d|\\d ?[-–] ?\\d|तक")
+    }
+}

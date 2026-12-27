@@ -253,8 +253,15 @@ object DateCheck {
     fun day(message: String, today: LocalDate): LocalDate? {
         if (year.containsMatchIn(message)) return null
         val named = named(message, today).ifEmpty { return null }
-        return (0L..400L).map(today::plusDays).firstOrNull { day -> named.all { it.fits(day) } }
+        // On a Sunday, "on Sunday" is not today.
+        val first = if (named.size == 1 && weekdays.values.any { it.containsMatchIn(message) }) 1L else 0L
+        return (first..400L).map(today::plusDays).firstOrNull { day -> named.all { it.fits(day) } }
     }
+
+    /** Whether the time says which half of the day it is in, as "5 pm" and "17:00" do. */
+    fun namesHalf(message: String) = half.containsMatchIn(message)
+
+    private val half = Regex("(?i)\\d ?[ap]\\.?m\\b|\\b(1[3-9]|2[0-3]|0\\d):\\d{2}\\b")
 
     /** The time that the message names, if it names one only, as HH:MM. */
     fun clockTime(message: String): String? {

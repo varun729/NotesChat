@@ -126,6 +126,11 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     /** The model that answers. */
     val which: StateFlow<LocalModel> = _which.asStateFlow()
     private val modelFile get() = modelFiles.getValue(_which.value)
+    private val _precise = MutableStateFlow(savedPrecise())
+
+    /** Whether Gemma calculates with 32-bit numbers, which keeps digits right in longer chats. */
+    val precise: StateFlow<Boolean> = _precise.asStateFlow()
+
     private val _reasoning = MutableStateFlow(settings.getBoolean(REASONING, true))
 
     /** Whether the model thinks before it handles a message. */
@@ -252,6 +257,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     fun onBackground() {
         foreground = false
         trying(false) // From here on, the app being closed says nothing about the model.
+        settings.edit().remove(TRYING_PRECISE).commit()
         recorder.stop()
         player.stop()
         releaseJob?.cancel()
@@ -379,7 +385,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             _model.value = ModelState.Loading
             _model.value = try {
                 trying(foreground)
-                engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value, calendar = usesCalendar)
+                engine = loadModel()
                 trying(false)
                 Log.i(TAG, "Loaded ${_which.value}, calendar $usesCalendar")
                 ModelState.Ready
@@ -388,6 +394,53 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 trying(false)
                 ModelState.Failed(e.message ?: "Unknown error")
             }
+        }
+    }
+
+    /** Gemma first tries 32-bit numbers. If that fails, or the app ended while it tried, it goes on with 16 bits. */
+    private fun loadModel(): GemmaEngine {
+        fun load(precise: Boolean) =
+            GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value, calendar = usesCalendar, precise = precise)
+        if (_which.value != LocalModel.GEMMA || !_precise.value) return load(false)
+        try {
+            settings.edit().putBoolean(TRYING_PRECISE, foreground).commit()
+            return load(true).also { Log.i(TAG, "Gemma calculates with 32-bit numbers") }
+        } catch (e: Exception) {
+            Log.e(TAG, "32-bit numbers do not work", e)
+            settings.edit().putBoolean(PRECISE, false).commit()
+            _precise.value = false
+            return load(false)
+        } finally {
+            settings.edit().remove(TRYING_PRECISE).commit()
+        }
+    }
+
+    private fun savedPrecise(): Boolean {
+        // The app ended while it tried, most likely for lack of memory.
+        if (settings.getBoolean(TRYING_PRECISE, false)) {
+            Log.w(TAG, "The app ended while it used 32-bit numbers, so it goes back to 16")
+            settings.edit().remove(TRYING_PRECISE).putBoolean(PRECISE, false).commit()
+        }
+        return settings.getBoolean(PRECISE, true)
+    }
+
+    fun usePrecise(on: Boolean) {
+        if (on == _precise.value || !_busy.compareAndSet(false, true)) return
+        val before = modelJob
+        scope.launch {
+            try {
+                before?.cancelAndJoin()
+                engineLock.withLock {
+                    engine?.close()
+                    engine = null
+                    settings.edit().putBoolean(PRECISE, on).commit()
+                    _precise.value = on
+                    _model.value = ModelState.Checking
+                }
+            } finally {
+                _busy.value = false
+            }
+            onForeground()
         }
     }
 
@@ -600,7 +653,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             listener = null
             withContext(NonCancellable) {
                 try {
-                    engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value, calendar = usesCalendar)
+                    engine = loadModel()
                 } catch (e: Throwable) {
                     Log.e(TAG, "Model did not load again after speech", e)
                     _model.value = ModelState.Failed(e.message ?: "Unknown error")
@@ -872,6 +925,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         val withCalendar = usesCalendar
         Log.i(TAG, "Reply ${reply.id} starts: ${gemma.which}, reasoning ${_reasoning.value}, calendar ${_calendar.value}, vault ${vaultOpen.value}, ${pending.size} waiting")
         var kind: Kind? = null
+        ReplyService.start(context)
+        if (gemma.which == LocalModel.GEMMA && _precise.value) settings.edit().putBoolean(TRYING_PRECISE, foreground).commit()
         val final = try {
             gemma.beginTurn(
                 recentChat = earlier.takeLast(4).map { "${if (it.fromUser) "User" else "You"}: ${it.text.take(300)}" },
@@ -881,7 +936,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             _kind.value = null
             trying(foreground)
             Agent(
-                gemma, store, meaning, decider = gemma, room = gemma.which.room,
+                gemma, store, meaning, decider = gemma, room = gemma.which.room, asker = gemma,
                 agenda = phoneCalendar.takeIf { withCalendar }, links = db.links.takeIf { withCalendar },
             ).run(
                 message = text,
@@ -890,6 +945,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 pending = pending,
                 newId = { UUID.randomUUID().toString() },
                 recording = recording,
+                earlier = earlier.takeLast(4).map { it.text },
                 onKind = {
                     _kind.value = it
                     kind = it
@@ -911,7 +967,9 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             gemma.reset()
             "Something went wrong: ${e.message}"
         }
+        ReplyService.stop()
         trying(false)
+        settings.edit().remove(TRYING_PRECISE).commit()
         Log.i(TAG, "Reply ${reply.id} ends, ${_speed.value}: $final")
         edit(reply.id) { it.copy(text = final) }
         if (withCalendar && kind == Kind.QUESTION) suggestAfterCalendarChanges(reply.id, pending)
@@ -1225,6 +1283,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val CALENDAR_CHANGED = "Your calendar has changed. Should the notes follow?"
         const val OFFER_CALENDAR = "offer_calendar"
         const val TRYING = "trying"
+        const val PRECISE = "precise"
+        const val TRYING_PRECISE = "trying_precise"
         const val VAULT = "vault"
         const val INSTRUCTIONS = "text"
         const val NAMES = "names"

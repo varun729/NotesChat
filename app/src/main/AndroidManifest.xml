@@ -11,6 +11,9 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
+    <!-- Used only while a message is answered, so that the reply goes on if the user leaves the app. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+
     <!-- Used only if the user connects the calendar. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
@@ -41,5 +44,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".ReplyService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
     </application>
 </manifest>

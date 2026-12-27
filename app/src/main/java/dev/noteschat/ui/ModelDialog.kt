@@ -78,6 +78,24 @@ internal fun ModelDialog(controller: ChatController, onClose: () -> Unit) {
                     }
                     Switch(checked = reasoning, onCheckedChange = controller::useReasoning)
                 }
+                if (which == LocalModel.GEMMA) {
+                    val precise by controller.precise.collectAsState()
+                    val busy by controller.busy.collectAsState()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Exact numbers", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Without this, Gemma can get digits wrong in longer chats. It needs about 1.7 GB more memory. If the phone can't do it, the app switches it off.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Switch(checked = precise, enabled = !busy, onCheckedChange = {
+                            controller.usePrecise(it)
+                            onClose()
+                        })
+                    }
+                }
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Close") } },

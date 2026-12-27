@@ -309,7 +309,7 @@ class AgendaTest {
     }
 
     @Test fun `only one clear day and time is read without the model`() {
-        for ((message, day) in listOf("on 28 December" to "2026-12-28", "kal" to "2026-12-26", "Tuesday 29 December" to "2026-12-29", "on Friday" to "2026-12-25",
+        for ((message, day) in listOf("on 28 December" to "2026-12-28", "kal" to "2026-12-26", "Tuesday 29 December" to "2026-12-29", "on Friday" to "2027-01-01",
             "Tuesday or Friday" to null, "two days before Friday" to null, "5 January 2028" to null, "no day" to null)) assertEquals(message, day, DateCheck.day(message, today)?.toString())
         for ((message, time) in listOf("at 5 pm" to "17:00", "at 5" to "05:00", "shaam 7 baje" to "19:00", "subah 8 baje" to "08:00", "at 5.30 pm" to "17:30", "14:30" to "14:30",
             "5 pm to 7 pm" to null, "at the bank" to null)) assertEquals(message, time, DateCheck.clockTime(message))

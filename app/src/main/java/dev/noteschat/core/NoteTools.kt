@@ -37,11 +37,11 @@ object ToolSpecs {
     /** Added to [all] while a calendar is connected. */
     val calendar: List<String> = listOf(
         spec("save_event", "Save something that happens or is due on a certain day, or a reminder. Puts a line in a note and an entry in the calendar. Happens immediately.",
-            """"text":{"type":"string","description":"The line for the note, in the user's words"},"title":{"type":"string","description":"For the calendar, 1 to 6 words"},"date":{"type":"string","description":"YYYY-MM-DD"},"time":{"type":"string","description":"HH:MM in 24 hours. Leave out if the user gave none"},"end_time":{"type":"string"},"place":{"type":"string"},"remind":{"type":"boolean","description":"true if the user wants to be reminded to do something"},"note":{"type":"string","description":"Title of the note that the user's instructions name for this, or that fits best. If none does: Reminders"}""",
-            "text", "title", "date", "note"),
+            """"text":{"type":"string","description":"The line for the note, in the user's words"},"title":{"type":"string","description":"For the calendar, 1 to 6 words"},"place":{"type":"string"},"remind":{"type":"boolean","description":"true if the user wants to be reminded to do something"},"note":{"type":"string","description":"Title of the note that the user's instructions name for this, or that fits best. If none does: Reminders"}""",
+            "text", "title", "note"),
         spec("find_events", "List the calendar between two dates.", """"from":{"type":"string","description":"YYYY-MM-DD"},"to":{"type":"string"}""", "from", "to"),
         spec("change_event", "Ask the user to approve a new time or title for an event, or marking it done. Also changes its line in the note.",
-            """$E,"date":{"type":"string"},"time":{"type":"string"},"title":{"type":"string"},"text":{"type":"string","description":"The whole new line for the note, if its words change"},"done":{"type":"boolean"}""", "event_id"),
+            """$E,"title":{"type":"string"},"text":{"type":"string","description":"The whole new line for the note, if its words change"},"done":{"type":"boolean"}""", "event_id"),
         spec("cancel_event", "Ask the user to approve removing an event and its line in the note.", E, "event_id"),
     )
 
@@ -83,6 +83,8 @@ class NoteTools(
     private val agenda: AddOnlyAgenda? = null,
     private val links: EventLinks? = null,
     private val now: LocalDateTime = today.atTime(12, 0),
+    /** The last messages, which may hold numbers that this one refers to. */
+    private val earlier: List<String> = emptyList(),
     private val onCard: (Card) -> Unit,
 ) {
     private val done = mutableSetOf<Pair<String, Map<String, Any?>>>()
@@ -122,6 +124,21 @@ class NoteTools(
 
     /** Texts that the model tried to save, and that no later call has saved. */
     val refused: List<String> get() = _refused
+
+    private val known = listOf(userMessage) + earlier
+
+    /** A line with a number that the user never gave is replaced by the user's own words. */
+    private fun exact(text: String): String {
+        if (MESSAGE_TOKEN in text) return text
+        return text.split("\n").joinToString("\n") { line ->
+            val wrong = Numbers.unknown(line, known)
+            if (wrong.isEmpty()) line else {
+                val own = Numbers.original(line, known)?.replace(asking, "")
+                Log.w(TAG, "The numbers $wrong are not from the user. \"$line\" becomes \"$own\"")
+                own ?: fail("The numbers ${wrong.joinToString()} are not in the user's message. Call this again with $MESSAGE_TOKEN as the text")
+            }
+        }
+    }
 
     private fun textToSave(name: String, args: Map<String, Any?>): String? =
         if (name in SAVING && args.int("note_id")?.toLong() != WithInstructions.ID) args["text"]?.toString()?.replace(MESSAGE_TOKEN, userMessage)?.oneLine()?.takeIf { it.isNotEmpty() } else null
@@ -184,9 +201,9 @@ class NoteTools(
             "cancel_event" -> cancelEvent(event(args))
             "search_notes" -> search(args.text("query", allowBlank = true))
             "read_note" -> read(note(args), args.int("start_line") ?: 1)
-            "create_note" -> once(name, args) { create(args.text("title"), args.text("text")) }
+            "create_note" -> once(name, args) { create(args.text("title"), exact(args.text("text"))) }
             "append_to_note" -> once(name, args) {
-                note(args).let { if (it.id == WithInstructions.ID) instruct(args.text("text")) else append(it, args.text("text")) }
+                note(args).let { if (it.id == WithInstructions.ID) instruct(args.text("text")) else append(it, exact(args.text("text"))) }
             }
             "add_instruction" -> once(name, args) { instruct(args.text("rule")) }
             "rewrite_instructions" -> rewriteInstructions(args.text("text"))
@@ -228,13 +245,13 @@ class NoteTools(
     private fun makeEvent(args: Map<String, Any?>): Map<String, Any?> {
         val calendar = agenda ?: fail("There is no calendar")
         if (DateCheck.repeats(userMessage)) fail("Repeating events are not possible yet. Save it with create_note or append_to_note, and tell the user that it is only in the notes")
-        val title = args.text("title").oneLine().take(80)
-        val text = args.text("text").replace(MESSAGE_TOKEN, userMessage).replace("\r\n", "\n").trim()
+        val title = args.text("title").oneLine().take(80).let { if (Numbers.unknown(it, known).isEmpty()) it else it.replace(Regex("\\d+"), "").oneLine().replace(Regex(" {2,}"), " ").ifBlank { "Event" } }
+        val text = exact(args.text("text")).replace(MESSAGE_TOKEN, userMessage).replace("\r\n", "\n").trim()
         // A long message stays as it is, below a line with the event.
         val long = text.takeIf { MESSAGE_TOKEN in args.text("text") && ('\n' in it || it.length > 200) }
         val words = EventLine.words(if (long == null) text.oneLine() else title)
         val remind = args["remind"]?.toString().equals("true", ignoreCase = true) && DateCheck.asksReminder(userMessage)
-        val date = date(args) ?: fail("date is missing")
+        val date = date(args) ?: args["time"]?.let { today } ?: fail("The message gives no day or time for this. Save it with create_note or append_to_note")
         // At one in the afternoon, "at 6" is this evening.
         val clock = time(args, "time") ?: if (remind) time(mapOf("time" to DateCheck.clockTime(userMessage)), "time") else null
         val given = clock?.let { if (date == today && it.hour in 1..11 && it <= now.toLocalTime() && DateCheck.mayBeEvening(userMessage)) it.plusHours(12) else it }
@@ -352,6 +369,7 @@ class NoteTools(
         val place = lineOf(before) ?: return propose(Change.EventOnly(before.id, before.title), listOf(EntryChange(before, after)))
         val old = EventLine.words(place.second.text)
         val given = EventLine.words(args.text("text", allowBlank = true).replace(MESSAGE_TOKEN, "").oneLine())
+            .takeIf { Numbers.unknown(it, known + old + after.forModel).isEmpty() }.orEmpty()
         if (given.isEmpty() && !askedForWords && after.start != before.start && (DateCheck.namesDay(old) || DateCheck.namesTime(old))) {
             askedForWords = true
             fail("The note says \"$old\". Call change_event again, also with text: that whole line, with the new day or time")
@@ -544,6 +562,8 @@ class NoteTools(
             if (agenda?.get(link.event) != null) fail("This line belongs to [event ${link.event}]. Use change_event, which changes both")
         }
         val text = args.text("new_text").oneLine()
+        val wrong = Numbers.unknown(text, known + old.text)
+        if (wrong.isNotEmpty()) fail("The numbers ${wrong.joinToString()} are neither in the user's message nor in the line. Copy them digit by digit")
         val new = if (note.id == WithInstructions.ID) text else Dates.pin(text, today)
         if (new == old.text) fail("The new text is the same as the current line")
         return propose(Change.ReplaceLine(note.id, note.title, old, new))

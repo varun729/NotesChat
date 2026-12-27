@@ -1,6 +1,7 @@
 package dev.noteschat.llm
 
 import android.os.SystemClock
+import com.google.ai.edge.litertlm.ActivationDataType
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -19,6 +20,7 @@ import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.google.ai.edge.litertlm.tool
 import dev.noteschat.core.Log
+import dev.noteschat.core.Asker
 import dev.noteschat.core.ChatModel
 import dev.noteschat.core.Decider
 import dev.noteschat.core.Decision
@@ -90,7 +92,7 @@ class GemmaEngine private constructor(
     private var instructions: String,
     private var reasoning: Boolean,
     private var calendar: Boolean = false,
-) : ChatModel, Decider {
+) : ChatModel, Decider, Asker {
 
     private var conversation: Conversation? = null
     private var recap: List<String> = emptyList()
@@ -266,6 +268,31 @@ class GemmaEngine private constructor(
         }
     }
 
+    /** Always short, so the digits come out right whatever the length of the chat. */
+    override suspend fun <T> interview(intro: String, questions: suspend (suspend (String) -> String) -> T): T {
+        val since = SystemClock.elapsedRealtime()
+        return engine.createConversation(
+            ConversationConfig(
+                samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
+                thinkingConfig = ThinkingConfig(enableThinking = false),
+            ),
+        ).use { side ->
+            var first = intro
+            questions { question ->
+                if (stopped) throw CancellationException("Stopped")
+                val text = StringBuilder()
+                side.sendMessageStream(Message.user(first + question), maxOutputToken = OPTION_TOKENS).buffer(Channel.UNLIMITED).collect { text.append(it.toString()) }
+                first = ""
+                text.toString().replace(END_OF_THOUGHT, "").trim()
+            }.also { Log.d(TAG, "interview took ${(SystemClock.elapsedRealtime() - since) / 1000.0} s, ${side.getTokenCount()} tokens") }
+        }
+    }
+
+    /** Whether the GPU can really calculate with this precision. On some, the first answer fails. */
+    private fun works(): Boolean = kotlinx.coroutines.runBlocking {
+        interview("") { ask -> ask("Copy this number and write nothing else: 4827") }.also { Log.i(TAG, "test answer: $it") }.contains("4827")
+    }
+
     /** Interrupts the running reply. The conversation must be [reset] afterwards. */
     fun stop() {
         stopped = true
@@ -296,6 +323,7 @@ class GemmaEngine private constructor(
         private const val MAX_SPEECH_TOKENS = 500
         private const val DECISION_TOKENS = 12
         private const val MAX_ANSWER_TOKENS = 200
+        private const val OPTION_TOKENS = 12
 
         private fun conversationConfig(instructions: String, which: LocalModel, reasoning: Boolean, calendar: Boolean) = ConversationConfig(
             systemInstruction = Contents.of(Prompt.system(instructions, which.room, calendar)),
@@ -306,14 +334,19 @@ class GemmaEngine private constructor(
             prefillPrefaceOnInit = true,
         )
 
-        /** Takes several seconds, and longer the first time, when the GPU programs are compiled. With [forSpeech], only [transcribe] is made ready. */
-        fun load(which: LocalModel, modelPath: String, instructions: String, reasoning: Boolean, forSpeech: Boolean = false, calendar: Boolean = false): GemmaEngine {
+        /**
+         * Takes several seconds, and longer the first time, when the GPU programs are compiled. With [forSpeech], only [transcribe] is made ready.
+         * [precise] calculates with 32-bit numbers. With 16 bits, the digits in a chat of more than about 2,048 tokens
+         * come out wrong on the GPU (LiteRT-LM issues 4001 and 4749), but 32 bits need about 1.7 GB more memory.
+         */
+        fun load(which: LocalModel, modelPath: String, instructions: String, reasoning: Boolean, forSpeech: Boolean = false, calendar: Boolean = false, precise: Boolean = false): GemmaEngine {
             val engine = Engine(
                 EngineConfig(
                     modelPath = modelPath,
                     backend = Backend.GPU(),
                     audioBackend = if (which.hears) Backend.CPU() else null,
                     maxNumTokens = which.contextTokens,
+                    activationDataType = if (precise) ActivationDataType.FLOAT32 else null,
                     speculativeDecodingConfig = if (which.hasDrafter) SpeculativeDecodingConfig(SpeculativeDecodingMode.ADAPTIVE) else null,
                 ),
             )
@@ -321,7 +354,9 @@ class GemmaEngine private constructor(
                 engine.initialize()
                 ExperimentalFlags.enableConversationConstrainedDecoding = true
                 val base = if (forSpeech) null else engine.createConversation(conversationConfig(instructions, which, reasoning, calendar))
-                return GemmaEngine(engine, which, base, instructions, reasoning, calendar)
+                return GemmaEngine(engine, which, base, instructions, reasoning, calendar).also {
+                    if (precise) check(it.works()) { "32-bit numbers do not work on this phone" }
+                }
             } catch (e: Throwable) {
                 if (engine.isInitialized()) runCatching { engine.close() }
                 throw e

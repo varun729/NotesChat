@@ -30,8 +30,10 @@ enum class Kind(
 
     companion object {
         /** The first kind named in the decision model's output. Anything unexpected leaves every tool available. */
-        fun parse(output: String): Kind =
-            Regex("[a-z]+").findAll(output.lowercase()).firstNotNullOfOrNull { found -> entries.find { it.word == found.value } } ?: SEVERAL
+        fun parse(output: String): Kind = find(output) ?: SEVERAL
+
+        fun find(output: String): Kind? =
+            Regex("[a-z]+").findAll(output.lowercase()).firstNotNullOfOrNull { found -> entries.find { it.word == found.value } }
     }
 }
 
@@ -48,6 +50,13 @@ object Decision {
     const val ASK = "Step 1: which kind is this message? If it has two different requests, such as remove one thing and add " +
         "another, or a question and something to save, the kind is several. If it only answers your last question, it has the " +
         "kind of the request you asked about. Reply with one word: save, question, change, delete, rule, chat or several."
+
+    /** The same question for a short conversation of its own, if the first answer was not one of the words. */
+    fun alone(message: String) = """
+        Which kind is this message? Answer with one word.
+        Options: save (something new to write down, or to be reminded of), question, change (something already saved, or something done), delete, rule (how you should always work), chat, several (more than one of these).
+        Message: "${message.take(1500)}"
+    """.trimIndent()
 
     private val joined = Regex("(?i)\\b(and|also|plus|aur|bhi)\\b|और|भी")
 
