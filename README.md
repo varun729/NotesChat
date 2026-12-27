@@ -124,7 +124,7 @@ The app logs what it does: each message, what the model asked for and got, error
 *Consolidate notes* in the menu, or "consolidate all my notes" in the chat, looks for notes that belong together. With a vault, the plan covers the notes in the vault together with any that are still in the app, and those move to the vault first. Without one, it covers the notes in the app. It first describes the plan: how many notes would become how many, and which note takes in which. Each set has a checkbox. Nothing changes before the user confirms.
 
 - **Finding:** EmbeddingGemma 2 proposes sets of notes close in meaning, within one folder. Gemma 4 then names the subject of each note and says which have the same one. On two made-up vaults (68 notes) it found 16 of 23 pairs that belong together, and joined no wrong ones.
-- **Joining** (`core/Consolidation.kt`) is done by code, not by a model. The longest note stays and takes in the others word for word, each under a heading with its old title. Only exact repeats of a line are left out. The other files move to `.trash`.
+- **Joining** (`core/Consolidation.kt`) is done by code, not by a model. The longest note stays and takes in the others word for word, each under a heading with its old title. Exact repeats of a line are left out only between plain lists with the same title. The other files move to `.trash`.
 - **Left alone:** notes that others or a canvas link to, notes with properties, and notes named in the instructions are never merged away, but can take in others. Daily notes, templates, drawings, empty and very long notes take no part.
 - **Undo** puts all files back, unless the joined note was edited since or `.trash` was emptied. The version of the joined note from before is kept in `.trash` too. Notes that moved to the vault stay there. Without a vault, the old versions are kept in the app until the chat is cleared.
 - A set is skipped if one of its notes changed after the plan was made.
@@ -201,7 +201,7 @@ See `llm/GemmaEngine.kt`.
 
 LiteRT-LM calculates with 16-bit numbers on the GPU. With Gemma 4, digits then come out wrong once a chat has more than about 2,048 tokens ([4001](https://github.com/google-ai-edge/LiteRT-LM/issues/4001), [4749](https://github.com/google-ai-edge/LiteRT-LM/issues/4749)). A Galaxy S23 Ultra wrote the year 2026 as "206" and 8 pm as "208:000". A CPU does not show this, so the benchmarks here don't either. The app does three things about it:
 
-- It loads Gemma with 32-bit numbers, which needs about 1.7 GB more memory. If that fails, or the app ends while trying, it goes back to 16 bits. *Exact numbers* under *Model* in the menu switches this.
+- It loads Gemma with 32-bit numbers, which needs about 1.7 GB more memory. If that fails, or the app runs out of memory while it is on, it goes back to 16 bits and tells you. *Exact numbers* under *Model* in the menu switches this.
 - Dates and times come from short questions, far below that limit.
 - `core/Numbers` compares every number that goes into a note with the user's message. A line with another number is replaced by the user's own words. If an answer has a number that is not in the notes, the lines from the notes follow it.
 
