@@ -16,11 +16,11 @@ T|save||remind me at 6 to take the clothes in|ev~clothes~2026-12-25T18:00~remind
 T|save||Kavya's sports day is on 9 January|ev~sports~2027-01-09T00:00~allday
 T|save||parso shaam 7 baje movie|ev~movie~2026-12-27T19:00
 T|save||flight to Pune on 2 January at 5:40 am|ev~Pune~2027-01-02T05:40
-T|save||car insurance is due on 15 January|ev~insurance~2027-01-15T00:00
+T|save||car insurance is due on 15 January|ev~insurance~2027-01-15T00:00 OR ev~insurance~2027-01-15T09:00~remind
 T|save||buy bread and butter|add~Shopping list~bread,butter
 T|save||need to fix the balcony light sometime|add~*~balcony
 T|save||tyre pressure should be 33 psi|add~*~33
-T|save||yoga every Sunday at 7 am|add~*~yoga
+T|save||yoga every Sunday at 7 am|add~*~7 am
 T|save|Everything about Kavya goes in the note Kavya school|Kavya's dance practice on Sunday at 5|ev~dance~2026-12-27T17:00~event~Kavya school
 T|question||what's on tomorrow?|ans~bank,piano
 T|question||am I free on Monday morning?|ans~review OR ans~10

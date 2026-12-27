@@ -106,6 +106,7 @@ class NoteTools(
         private set
     private var askedForEvent = false
     private var askedAboutPast = false
+    private var askedForWords = false
 
     fun run(name: String, args: Map<String, Any?>): Map<String, Any?> = try {
         val toInstructions = name == "append_to_note" && args.int("note_id")?.toLong() == WithInstructions.ID
@@ -116,10 +117,10 @@ class NoteTools(
             name in setOf("replace_line", "delete_lines", "delete_note") && args.int("note_id")?.toLong() == WithInstructions.ID
         if (alters && onlyAddsRule) fail("The user only wants to add a rule. Use add_instruction and leave the others as they are")
         if (agenda != null && name in setOf("create_note", "append_to_note") && !askedForEvent && kind in setOf(Kind.SAVE, Kind.SEVERAL) &&
-            DateCheck.namesDay(args["text"]?.toString().orEmpty()) && !DateCheck.repeats(userMessage) && !toInstructions
+            (DateCheck.namesDay(args["text"]?.toString().orEmpty()) || DateCheck.namesTime(userMessage) && DateCheck.asksReminder(userMessage)) && !DateCheck.repeats(userMessage) && !toInstructions
         ) {
             askedForEvent = true
-            fail("This names a day. If it happens or is due then, use save_event instead. If not, call $name again")
+            fail("This names a day or time. If it happens or is due then, use save_event instead, with today as the date if the user gave only a time. If not, call $name again")
         }
         when (name) {
             "save_event" -> once(name, args) { saveEvent(args) }
@@ -155,7 +156,7 @@ class NoteTools(
         if (DateCheck.repeats(userMessage)) fail("Repeating events are not possible yet. Save it with create_note or append_to_note, and tell the user that it is only in the notes")
         val words = EventLine.words(args.text("text").oneLine())
         val title = args.text("title").oneLine().take(80)
-        val remind = args["remind"]?.toString().equals("true", ignoreCase = true)
+        val remind = args["remind"]?.toString().equals("true", ignoreCase = true) && DateCheck.asksReminder(userMessage)
         val date = date(args) ?: fail("date is missing")
         val given = time(args, "time")
         // A reminder needs a time to alert at. The card shows which one it got.
@@ -236,6 +237,10 @@ class NoteTools(
         val place = lineOf(before) ?: return propose(Change.EventOnly(before.id, before.title), listOf(EntryChange(before, after)))
         val old = EventLine.words(place.second.text)
         val given = EventLine.words(args.text("text", allowBlank = true).oneLine())
+        if (given.isEmpty() && !askedForWords && after.start != before.start && (DateCheck.namesDay(old) || DateCheck.namesTime(old))) {
+            askedForWords = true
+            fail("The note says \"$old\". Call change_event again, also with text: that whole line, with the new day or time")
+        }
         val words = given.ifEmpty { old }.let { if (done && !it.startsWith(Entry.DONE)) Entry.DONE + it else it }
         return propose(
             Change.ReplaceLine(place.first.id, place.first.title, place.second, EventLine.of(words, after)), listOf(EntryChange(before, after)),

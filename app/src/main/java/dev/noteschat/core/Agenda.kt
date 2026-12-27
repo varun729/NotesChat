@@ -193,6 +193,14 @@ object DateCheck {
     fun namesDay(text: String) = relative.any { it.first.containsMatchIn(text) } || weekdays.values.any { it.containsMatchIn(text) } ||
         dayMonth.containsMatchIn(text) || monthDay.containsMatchIn(text)
 
+    private val clock = Regex("(?i)\\b\\d{1,2}([:.]\\d{2})? ?([ap]\\.?m\\b|baje|o'?clock)|\\b\\d{1,2}:\\d{2}\\b|\\b(at|by) \\d{1,2}\\b(?![.,]?\\d)|\\d ?बजे")
+    private val reminding = Regex("(?i)\\b(remind\\w*|yaad|forget|bhool\\w*|bhul\\w*|due|deadline|last date|alarm|alert)\\b|याद|भूल")
+
+    fun namesTime(text: String) = clock.containsMatchIn(text)
+
+    /** Whether the user wants to be told at that time, rather than before it. */
+    fun asksReminder(message: String) = reminding.containsMatchIn(message)
+
     /** The next two weeks, so that the model can look a weekday up instead of calculating it. */
     fun table(today: LocalDate): String =
         "Dates: today is ${today.format(Entry.MODEL_DAY)}. " + (1L..13L).joinToString(", ") { today.plusDays(it).format(Entry.MODEL_DAY) } + "."

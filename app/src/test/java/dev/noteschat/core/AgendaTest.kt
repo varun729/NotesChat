@@ -115,6 +115,15 @@ class AgendaTest {
         assertEquals(dentistLine, (cards.single() as Card.Duplicate).text)
     }
 
+    @Test fun `a reminder with only a time is asked about, and an event is not a reminder`() {
+        assertTrue("save_event" in "${tools("remind me at 6 to call Ravi", Kind.SAVE).run("create_note", mapOf("title" to "Ravi", "text" to "call Ravi"))["error"]}")
+        assertEquals("saved", tools("the shop opens at 10 am", Kind.SAVE).run("create_note", mapOf("title" to "Shop", "text" to "the shop opens at 10 am"))["status"])
+        save("movie tomorrow at 7 pm", "text" to "movie", "title" to "Movie", "date" to "2026-12-26", "time" to "19:00", "remind" to true)
+        assertEquals(30, agenda.map.values.single().alertMinutes)
+        for (text in listOf("6 baje", "5:30", "at 6", "9 am", "by 7")) assertTrue(text, DateCheck.namesTime(text))
+        for (text in listOf("33 psi", "at 1.5 percent", "room 6")) assertFalse(text, DateCheck.namesTime(text))
+    }
+
     @Test fun `a note with a day is asked about once`() {
         val tools = tools("Tax papers are due on Monday", Kind.SAVE)
         val call = mapOf("title" to "Tax", "text" to "Tax papers are due on Monday")
@@ -128,7 +137,9 @@ class AgendaTest {
     @Test fun `moving waits for the user and then changes both`() {
         dentist()
         val event = agenda.map.keys.single()
-        tools("move the dentist to 5:30").run("change_event", mapOf("event_id" to event, "time" to "17:30", "text" to "Dentist Tuesday at 5:30"))
+        val move = tools("move the dentist to 5:30")
+        assertTrue("with text" in "${move.run("change_event", mapOf("event_id" to event, "time" to "17:30"))["error"]}")
+        move.run("change_event", mapOf("event_id" to event, "time" to "17:30", "text" to "Dentist Tuesday at 5:30"))
         assertEquals(dentistLine, notes.all().single().body)
         assertEquals(16, agenda.map.values.single().start.hour)
         assertTrue(applier().apply(proposal()))

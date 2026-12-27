@@ -198,7 +198,7 @@ fun ChatScreen(
         AlertDialog(
             onDismissRequest = { askClear = false },
             title = { Text("Clear chat?") },
-            text = { Text("This deletes the conversation, including any changes still waiting for an answer. Your notes stay.") },
+            text = { Text("This deletes the conversation, including any changes still waiting for an answer. Your notes and calendar entries stay.") },
             confirmButton = {
                 TextButton(onClick = {
                     askClear = false

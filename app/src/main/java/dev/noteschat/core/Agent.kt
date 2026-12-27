@@ -141,12 +141,14 @@ class Agent(
             val name = Regex.escape(title)
             result = result.replace(Regex("\"$name\",? \\(?\"?$name\"?\\)?(?!\\w)", RegexOption.IGNORE_CASE), Regex.escapeReplacement("\"$title\""))
         }
+        result = eventAside.replace(result, "")
         result = eventNumber.replace(result) { m -> agenda?.get(m.groupValues[1].toLong())?.let { "\"${it.title}\"" } ?: m.value }
         return result.replace(Regex("(?m)^(\\d+)\\| "), "$1. ")
     }
 
     companion object {
         private val noteNumber = Regex("(?i)\\[note (\\d{1,9})]|\\bnote (\\d{1,9})\\b|नोट (\\d{1,9})")
+        private val eventAside = Regex("(?i) \\(event (id )?\\d{1,9}\\)")
         private val eventNumber = Regex("(?i)\\[event (\\d{1,9})]")
         private val waits = Regex("(?i)confirm|cancel|approv|wait|pending|before|ask")
         private val claims = Regex("(?i)\\b(saved|added|noted|recorded|updated|changed|deleted|removed|renamed|kar diy[ae]|kar di|likh diya|hata diy[ae])\\b")
@@ -207,10 +209,11 @@ object Prompt {
     /** Added while a calendar is connected. */
     private val calendar = """
         Calendar: besides the notes there is the user's calendar.
-        - save: whatever happens or is due on a certain day, and every "remind me" with a day or time, goes in with save_event. That puts it in a note and in the calendar, so do not save it a second time. Without a day or time, save it as a note only.
+        - save: whatever happens or is due on a certain day, and every "remind me" with a day or time, goes in with save_event. That puts it in a note and in the calendar, so do not save it a second time. A time without a day means today. Without either, save it as a note only.
         - question: for plans, appointments, free time or a certain day, use the calendar entries shown, or find_events for other days, together with the notes.
         - change: to move or rename something that has an event, or to mark it done, use change_event. delete: to cancel it, use cancel_event. Both also take care of its line in the note.
         - Take event numbers from the entries shown or from find_events, and dates from the list of dates. The app writes "(..., calendar entry created)" in notes. Never write that yourself.
+        - Answer an English message in English.
         Examples: "dentist kal 5 baje" save. "remind me at 6 to call Ravi" save. "what's on tomorrow?" question. "dentist cancel karo" delete. "bank call is done" change.
     """.trimIndent()
 
