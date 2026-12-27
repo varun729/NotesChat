@@ -19,7 +19,7 @@ Get the newest `NotesChat-<version>.apk` from [Releases](https://github.com/varu
 
 ## Build
 
-**GitHub:** the "Build APK" action runs the tests and builds the app on every push. Download `NotesChat` from the run's artifacts, unzip it and install the APK inside, which has the version in its name. That one is signed with a new debug key each time, so it does not install over another build. On `main`, a new `versionName` is also signed with the owner's key and published under Releases.
+**GitHub:** the "Build APK" action runs the tests and builds the app on every push. For the phone, use the APK under [Releases](https://github.com/varun729/NotesChat/releases). The artifact `test-build-do-not-install` of each run is only for checking: it is signed with a new debug key each time, so Android refuses to install it over another build. On `main`, a new `versionName` is also signed with the owner's key and published under Releases.
 
 **Linux VM (exe.dev):** run `scripts/vm-build.sh`. It installs the build tools, runs the tests and puts the APK in `out/`. Add `--ui` to also start the app in an emulator, if the VM has `/dev/kvm`.
 
