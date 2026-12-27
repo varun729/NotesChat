@@ -161,8 +161,10 @@ class Agent(
     private suspend fun decided(output: String, message: String): String {
         if (Kind.find(output) != null || asker == null) return output
         Log.w(TAG, "The decision was not one of the words: $output")
-        val again = asker.interview("") { ask -> ask(Decision.alone(message)) }
-        return if (Kind.find(again) != null) again else if (DateCheck.asksReminder(message)) Kind.SAVE.word else again
+        if (DateCheck.asksReminder(message)) return Kind.SAVE.word
+        val again = Kind.find(asker.interview("") { ask -> ask(Decision.alone(message)) })
+        // Without the notes, "onions aa gaye" looks like small talk, and then nothing would be done.
+        return (again.takeIf { it != Kind.CHAT } ?: Kind.SEVERAL).word
     }
 
     private fun entry(id: Any?): Entry? = try {
