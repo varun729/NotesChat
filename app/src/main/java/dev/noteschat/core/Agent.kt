@@ -61,11 +61,12 @@ class Agent(
             while (reply.calls.isNotEmpty() && rounds++ < MAX_ROUNDS) {
                 onText("")
                 val calls = reply.calls
-                reply = model.sendToolResults(calls.map { 
+                val results = calls.map {
                     val result = tools.run(it.name, it.args)
                     Log.i(TAG, "tool ${it.name} ${it.args} -> $result")
                     ToolResult(it.name, result)
-                 }, onText)
+                }
+                reply = model.sendToolResults(results, onText)
                 // Bolt sometimes stops without a word after reading a note.
                 val onlyRead = calls.all { it.name in NoteTools.READING }
                 if (onlyRead && reply.calls.isEmpty() && reply.text.isBlank()) reply = model.sendUser(READ_ON, onText)

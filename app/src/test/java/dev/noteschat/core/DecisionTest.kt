@@ -64,7 +64,7 @@ class DecisionTest {
                 Agent(Failing(afterTool), notes) { "save" }.run("the whole long message to keep", LocalDateTime.of(2026, 12, 25, 13, 0),
                     emptyList(), emptyList(), { "c" }, onCard = { cards += it }, onText = {})
             }
-            assertEquals("Saved.", answer)
+            assertEquals("Saved.\n\n${Agent.STOPPED} Reason: full", answer)
         }
         assertEquals(setOf("Dentist", "the whole long message to"), plain.all().map { it.title }.toSet())
         assertTrue(plain.all().any { it.body == "the whole long message to keep" })
