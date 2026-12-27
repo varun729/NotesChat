@@ -487,9 +487,11 @@ class ChatController(private val context: Context) {
         engineLock.withLock {
             val pending = _messages.value.flatMap { it.cards }.filterIsInstance<Card.Proposal>()
                 .filter { it.status == ProposalStatus.PENDING }.map { it.change }
+            // Another question now would make it unclear what a typed "yes" is for. This one can wait.
+            if (pending.isNotEmpty()) return
             val found = calendarChanges(pending)
             if (found.isEmpty()) return
-            val message = db.insertMessage(false, "Your calendar has changed. Should the notes follow?")
+            val message = db.insertMessage(false, CALENDAR_CHANGED)
             add(message)
             edit(message.id) { it.copy(cards = found) }
         }
@@ -648,7 +650,7 @@ class ChatController(private val context: Context) {
 
     /** If the model put the text of a kept recording in no note, it goes to a note for recordings. */
     private fun keepInNote(text: String, link: String) {
-        val reply = _messages.value.last()
+        val reply = _messages.value.last { !it.fromUser && it.text != CALENDAR_CHANGED }
         if (reply.cards.any { it is Card.Added && link in it.text }) return
         val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH))
         val body = "$time${if (text.isEmpty()) "" else ": $text"}\n$link"
@@ -1186,6 +1188,7 @@ class ChatController(private val context: Context) {
         const val MODEL = "model"
         const val REASONING = "reasoning"
         const val CALENDAR = "calendar"
+        const val CALENDAR_CHANGED = "Your calendar has changed. Should the notes follow?"
         const val OFFER_CALENDAR = "offer_calendar"
         const val TRYING = "trying"
         const val VAULT = "vault"

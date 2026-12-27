@@ -56,26 +56,11 @@ class Agent(
         }
         var rounds = 0
         suspend fun handle(request: String): ModelReply {
-            var reply = try {
-                model.sendUser(request, onText)
-            } catch (e: Exception) {
-                if (e is CancellationException || kind != Kind.SAVE || tools.wrote) throw e
-                // The text must not be lost, so the app saves it as it is.
-                tools.saveAsIs()
-                return ModelReply("", emptyList())
-            }
+            var reply = model.sendUser(request, onText)
             while (reply.calls.isNotEmpty() && rounds++ < MAX_ROUNDS) {
                 onText("")
                 val calls = reply.calls
-                val results = calls.map { ToolResult(it.name, tools.run(it.name, it.args)) }
-                reply = try {
-                    model.sendToolResults(results, onText)
-                } catch (e: Exception) {
-                    // What the tools did stands, and the cards show it. Only the closing words are missing.
-                    if (e is CancellationException) throw e
-                    if (added == 0 && proposals == 0) if (kind == Kind.SAVE && !tools.wrote) tools.saveAsIs() else throw e
-                    ModelReply("", emptyList())
-                }
+                reply = model.sendToolResults(calls.map { ToolResult(it.name, tools.run(it.name, it.args)) }, onText)
                 // Bolt sometimes stops without a word after reading a note.
                 val onlyRead = calls.all { it.name in NoteTools.READING }
                 if (onlyRead && reply.calls.isEmpty() && reply.text.isBlank()) reply = model.sendUser(READ_ON, onText)
@@ -85,17 +70,32 @@ class Agent(
         // The model sometimes says "saved" without calling a tool. A question back to the user is fine, though.
         fun didNothing(reply: ModelReply) = kind in ACTING && added == 0 && proposals == 0 && duplicates.isEmpty() &&
             !tools.wrote && '?' !in reply.text
-        var reply = handle(listOfNotNull(calendar(kind, message, now), Decision.handle(kind)).joinToString("\n\n"))
-        if (didNothing(reply) && !tools.failedToWrite) {
-            onText("")
-            reply = handle(NUDGE)
+        suspend fun turn(): ModelReply {
+            var reply = handle(listOfNotNull(calendar(kind, message, now), Decision.handle(kind)).joinToString("\n\n"))
+            if (didNothing(reply) && !tools.failedToWrite) {
+                onText("")
+                reply = handle(NUDGE)
+            }
+            // The model tried to save and gave up after an error, so the app saves the text as it is.
+            if (kind == Kind.SAVE && tools.refused.isNotEmpty() && didNothing(reply)) {
+                tools.saveAsIs()
+                return ModelReply("", emptyList())
+            }
+            if (kind !in ACTING && added == 0 && proposals == 0 && reply.text.isBlank()) reply = handle(ANSWER)
+            return reply
         }
-        // The model tried to save and gave up after an error, so the app saves the text as it is.
-        if (kind == Kind.SAVE && tools.failedToWrite && didNothing(reply)) {
-            tools.saveAsIs()
-            reply = ModelReply("", emptyList())
+        val reply = try {
+            turn()
+        } catch (e: Exception) {
+            // What the tools did stands, and the cards show it. Otherwise the text must not be lost.
+            when {
+                e is CancellationException -> throw e
+                added > 0 || proposals > 0 || duplicates.isNotEmpty() -> Unit
+                kind == Kind.SAVE && !tools.wrote -> tools.saveAsIs()
+                else -> throw e
+            }
+            ModelReply("", emptyList())
         }
-        if (kind !in ACTING && added == 0 && proposals == 0 && reply.text.isBlank()) reply = handle(ANSWER)
         val nothingDone = added == 0 && proposals == 0 && (tools.failedToWrite || didNothing(reply))
         if (duplicates.isNotEmpty() && added == 0 && proposals == 0) {
             return "Already in ${duplicates.map { "\"${it.noteTitle}\"" }.distinct().joinToString(" and ")}, so nothing was added."
@@ -113,6 +113,7 @@ class Agent(
         // The model sometimes says "saved" after a tool refused, so the truth is added here.
         return when {
             nothingDone -> "$answer\n\n$NOTHING_DONE"
+            tools.refused.isNotEmpty() -> "$answer\n\nThis part was not saved: ${tools.refused.joinToString("; ") { it.take(200) }}"
             tools.calendarFailed -> "$answer\n\n$NO_ENTRY"
             else -> answer
         }
@@ -157,8 +158,14 @@ class Agent(
             result = result.replace(Regex("\"$name\",? \\(?\"?$name\"?\\)?(?!\\w)", RegexOption.IGNORE_CASE), Regex.escapeReplacement("\"$title\""))
         }
         result = eventAside.replace(result, "")
-        result = eventNumber.replace(result) { m -> agenda?.get(m.groupValues[1].toLong())?.let { "\"${it.title}\"" } ?: m.value }
+        result = eventNumber.replace(result) { m -> title(m.groupValues[1].toLong()) ?: m.value }
         return result.replace(Regex("(?m)^(\\d+)\\| "), "$1. ")
+    }
+
+    private fun title(event: Long): String? = try {
+        agenda?.get(event)?.let { "\"${it.title}\"" }
+    } catch (_: RuntimeException) {
+        null
     }
 
     companion object {

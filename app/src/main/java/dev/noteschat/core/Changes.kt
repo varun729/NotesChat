@@ -143,14 +143,13 @@ class ChangeApplier(private val notes: EditableNotes, private val agenda: Editab
         if (card.calendar.isEmpty()) return apply(card.change).also { if (it) follow(card.change) }
         val calendar = agenda ?: return false
         if (card.calendar.any { calendar.get(it.before.id)?.let { now -> now.own && !now.repeats && now.sameAs(it.before) } != true }) return false
-        val before = if (card.change is Change.EventOnly) null else notes.get(card.change.noteId) ?: return false
-        if (!apply(card.change)) return false
+        val putBack = reversibly(card.change) ?: return false
         val done = mutableListOf<EntryChange>()
         val all = card.calendar.all { c ->
             attempt { if (c.after == null) calendar.remove(c.before) else calendar.change(c.before, c.after) }.also { if (it) done += c }
         }
         if (!all) {
-            before?.let(::putBack)
+            putBack()
             done.forEach { c ->
                 attempt {
                     if (c.after != null) calendar.change(c.after, c.before)
@@ -163,7 +162,7 @@ class ChangeApplier(private val notes: EditableNotes, private val agenda: Editab
         for (c in card.calendar) {
             val link = links?.all()?.find { it.event == c.before.id } ?: continue
             links.remove(link.event)
-            if (c.after != null) links.put(link.copy(line = line ?: link.line, title = c.after.title, start = c.after.start))
+            if (c.after != null) links.put(link.copy(line = line ?: link.line, title = c.after.title, start = c.after.start, allDay = c.after.allDay))
         }
         return true
     }
@@ -175,10 +174,18 @@ class ChangeApplier(private val notes: EditableNotes, private val agenda: Editab
         false
     }
 
-    private fun putBack(before: Note) {
-        val now = notes.get(before.id)
-        if (now == null) notes.create(before.title, before.body) else notes.replaceIfUnchanged(now, before.title, before.body)
+    /** Makes a change to a note. Returns how to take it back exactly, or null if it could not be made. */
+    private fun reversibly(change: Change): (() -> Boolean)? {
+        if (change is Change.EventOnly) return { true }
+        val before = notes.get(change.noteId) ?: return null
+        if (change is Change.DeleteNote) return if (before.title == change.noteTitle && before.body == change.body) delete(before) else null
+        return if (apply(change)) restore(before) else null
     }
+
+    private fun delete(note: Note): (() -> Boolean)? = notes.toTrash(note)?.let { name -> { notes.takeBack(note.id, name, replace = false) } }
+
+    private fun restore(before: Note): () -> Boolean =
+        { notes.get(before.id)?.let { notes.replaceIfUnchanged(it, before.title, before.body) } ?: false }
 
     private fun relink(old: Long, new: Long) {
         val link = links?.all()?.find { it.event == old } ?: return
@@ -232,9 +239,9 @@ class ChangeApplier(private val notes: EditableNotes, private val agenda: Editab
         val there = calendar.get(entry.id)
         if (there != null && !(there.own && !there.repeats && there.sameAs(entry))) return false
         val before = notes.get(card.noteId) ?: return false
-        if (!undoText(card)) return false
+        val putBack = (if (card.createdNote && before.body == card.text) delete(before) else if (undoText(card)) restore(before) else null) ?: return false
         if (there != null && !attempt { calendar.remove(entry) }) {
-            putBack(before)
+            putBack()
             return false
         }
         links?.remove(entry.id)

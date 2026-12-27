@@ -107,8 +107,17 @@ class NoteTools(
     private var askedForEvent = false
     private var askedAboutPast = false
     private var askedForWords = false
+    private val madeNow = mutableSetOf<Long>()
     private val doubtedDates = mutableSetOf<LocalDate>()
     private val proposedEvents = mutableSetOf<List<EntryChange>>()
+
+    private val _refused = mutableListOf<String>()
+
+    /** Texts that the model tried to save, and that no later call has saved. */
+    val refused: List<String> get() = _refused
+
+    private fun textToSave(name: String, args: Map<String, Any?>): String? =
+        if (name in SAVING && args.int("note_id")?.toLong() != WithInstructions.ID) args["text"]?.toString()?.replace(MESSAGE_TOKEN, userMessage)?.oneLine()?.takeIf { it.isNotEmpty() } else null
 
     /** Saves the message as it is, when the model could not. No other rule may stand in the way of that. */
     fun saveAsIs() {
@@ -116,6 +125,7 @@ class NoteTools(
         if (agenda != null && (DateCheck.namesDay(userMessage) || DateCheck.asksReminder(userMessage))) calendarFailed = true
         create(userMessage.oneLine().split(" ").take(5).joinToString(" "), MESSAGE_TOKEN)
         failedToWrite = false
+        _refused.clear()
         wrote = true
     }
 
@@ -154,10 +164,21 @@ class NoteTools(
                 else propose(Change.DeleteNote(it.id, it.title, it.body), entriesOf(it.lines))
             }
             else -> fail("There is no tool called $name")
-        }.also { if (name !in READING) wrote = true }
+        }.also {
+            if (name !in READING) wrote = true
+            textToSave(name, args)?.let { "${args["title"] ?: ""} $it" }?.let { saved -> _refused.removeAll { NoteSearch.covered(it, saved) >= 0.5 || NoteSearch.covered(saved, it) >= 0.5 } }
+        }
     } catch (e: ToolInputException) {
+        failed(name, args, e.message)
+    } catch (e: RuntimeException) {
+        if (agenda == null) throw e
+        failed(name, args, "The calendar can't be reached right now") // It is another app, which can fail in its own ways.
+    }
+
+    private fun failed(name: String, args: Map<String, Any?>, why: String?): Map<String, Any?> {
         if (name !in READING) failedToWrite = true
-        mapOf("error" to e.message)
+        if (name !in kind.blocked) textToSave(name, args)?.let { if (it !in _refused) _refused += it }
+        return mapOf("error" to why)
     }
 
     // Calendar
@@ -200,23 +221,29 @@ class NoteTools(
             remind -> 0
             else -> java.time.Duration.between(now, start).toMinutes().coerceIn(0, 30).toInt()
         }
-        val same = try {
+        val found = try {
             calendar.between(start, start.plusMinutes(1))
         } catch (_: RuntimeException) {
             emptyList() // Then adding will fail too, and the text goes in the note.
         }.find { it.own && it.start == start && NoteSearch.tokens(it.title) == NoteSearch.tokens(title) }
+        // One day of a series belongs to all the others, so no line is tied to it.
+        val series = found != null && (found.repeats || calendar.get(found.id)?.repeats != false)
+        val same = found.takeIf { !series }
+        if (same != null && same.id in madeNow) return mapOf("status" to "already saved")
         val place = same?.let(::lineOf)
-        if (place != null && long == null && recordingUsed && NoteSearch.tokens(EventLine.words(place.second.text)).containsAll(NoteSearch.tokens(words))) {
+        val known = place != null && if (long == null) NoteSearch.tokens(EventLine.words(place.second.text)).containsAll(NoteSearch.tokens(words)) else long in place.first.body
+        if (place != null && known && recordingUsed) {
             onCard(Card.Duplicate(newId(), place.first.id, place.first.title, place.second.text))
             return mapOf("status" to "Nothing was added, because the calendar and the note already have exactly this")
         }
         // The entry is there, but the user has said something new about it, which goes in the note.
-        val entry = same ?: try {
+        val entry = same ?: if (series) null else try {
             calendar.add(Entry(0, title, start, end, time == null, args.text("place", allowBlank = true).oneLine(), reminder = remind, alertMinutes = alert))
         } catch (_: Exception) {
             null
         }
-        if (entry == null) calendarFailed = true
+        if (entry == null && !series) calendarFailed = true
+        if (same == null) entry?.let { madeNow += it.id }
         val line = if (entry == null || place != null) Dates.pin(words, today) else EventLine.of(words, entry)
         val body = withRecording(if (long == null) line else "$line\n$long")
         val wanted = args.text("note", allowBlank = true).oneLine().replace(Regex("^\\[note \\d+] ?"), "").take(80)
@@ -231,16 +258,17 @@ class NoteTools(
         recordingUsed = true
         addedNow += line
         failedToWrite = false
-        if (entry != null && place == null) links?.put(EventLink(entry.id, note.id, line, entry.title, entry.start))
+        if (entry != null && place == null) links?.put(EventLink(entry.id, note.id, line, entry.title, entry.start, entry.allDay))
         onCard(Card.Added(newId(), note.id, note.title, body, created, entry = entry.takeIf { same == null }))
-        return if (same != null) mapOf("status" to "Saved in the note. The calendar had this event already", "event_id" to same.id, "note_id" to note.id)
+        return if (found != null) mapOf("status" to "Saved in the note. The calendar had this event already", "note_id" to note.id)
         else if (entry == null) mapOf("status" to "Saved in the note, but the calendar entry could not be made", "note_id" to note.id)
-        else mapOf("status" to "Saved in the note and the calendar", "when" to entry.whenText, "event_id" to entry.id, "note_id" to note.id)
+        else mapOf("status" to "Saved in the note and the calendar", "when" to entry.whenText, "event_id" to entry.id, "note_id" to note.id) +
+            if (DateCheck.maybeRepeats(userMessage)) mapOf("tell the user" to "This is one entry, for this day only") else emptyMap()
     }
 
     /** The next moment after [start] with this time on the clock. "9 to 6" ends in the evening, "10 pm to 2" in the night. */
     private fun endAfter(start: LocalDateTime, end: LocalTime): LocalDateTime {
-        val times = if (end.hour < 12) listOf(end, end.plusHours(12)) else listOf(end)
+        val times = if (end.hour < 12 && (start.hour < 12 || !DateCheck.namesMorning(userMessage))) listOf(end, end.plusHours(12)) else listOf(end)
         return listOf(start.toLocalDate(), start.toLocalDate().plusDays(1)).flatMap { day -> times.map(day::atTime) }.filter { it > start }.min()
     }
 
@@ -516,6 +544,7 @@ class NoteTools(
         /** The model writes this instead of retyping a long message, so long text is saved verbatim. */
         const val MESSAGE_TOKEN = "\$MESSAGE"
         const val REMINDERS = "Reminders"
+        private val SAVING = setOf("create_note", "append_to_note", "save_event")
         val READING = setOf("search_notes", "read_note", "find_events")
         private val ending = Regex("(?i)\\b(stop|do not|don'?t|no longer|not any ?more|never|band karo?|mat)\\b")
     }

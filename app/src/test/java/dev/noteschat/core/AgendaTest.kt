@@ -309,7 +309,7 @@ class AgendaTest {
     }
 
     @Test fun `only real repeating words count`() {
-        for (text in listOf("piano every Saturday", "har somwar ko gym", "take it daily", "हर दिन दवा", "every other day", "yoga on Sundays", "roz subah"))
+        for (text in listOf("piano every Saturday", "har somwar ko gym", "take it daily", "हर दिन दवा", "every other day", "yoga on Sundays", "roz subah", "gym every Mon and Wed at 7", "call every two weeks", "every few days", "every 1st of the month pay rent", "every working day", "har do hafte", "pay rent monthly on the 5th", "everyday at 6", "roj subah"))
             assertTrue(text, DateCheck.repeats(text))
         for (text in listOf("कल दोपहर 2 बजे डॉक्टर", "शहर जाना है", "send the monthly report on Friday", "a gift for each kid tomorrow", "call every guest tomorrow", "weekly sync Monday at 10"))
             assertFalse(text, DateCheck.repeats(text))
@@ -400,6 +400,82 @@ class AgendaTest {
         val tools = NoteTools(notes, "Dentist Tuesday at 4", today, emptyList(), { "c" }, agenda = failing, links = links, now = now) { cards += it }
         tools.run("save_event", mapOf("text" to "Dentist Tuesday at 4", "title" to "Dentist", "date" to "2026-12-29", "time" to "16:00"))
         assertTrue("Dentist Tuesday at 4" in notes.all().single().body && tools.calendarFailed)
+    }
+
+    // Found in the second review
+
+    private class Steps(private vararg val replies: () -> ModelReply) : ChatModel {
+        private var next = 0
+        override suspend fun sendUser(text: String, onText: (String) -> Unit) = replies.getOrNull(next++)?.invoke() ?: error("no memory")
+        override suspend fun sendToolResults(results: List<ToolResult>, onText: (String) -> Unit) = replies.getOrNull(next++)?.invoke() ?: error("no memory")
+    }
+
+    private fun call(name: String, vararg args: Pair<String, Any?>) = { ModelReply("", listOf(ToolRequest(name, mapOf(*args)))) }
+
+    @Test fun `a failure after reading saves the message exactly once`() {
+        for (model in listOf(
+            Steps(call("search_notes", "query" to "wifi")),
+            Steps(call("search_notes", "query" to "wifi"), { ModelReply("", emptyList()) }),
+            Steps(call("search_notes", "query" to "wifi"), { error("no memory") }, call("create_note", "title" to "Wifi", "text" to "Wifi password: 1234")),
+        )) {
+            notes.map.clear()
+            turn("wifi password is 1234", model)
+            assertEquals(listOf("wifi password is 1234"), notes.all().map { it.body })
+        }
+    }
+
+    @Test fun `only text that was to be saved is saved after a refusal`() {
+        val answer = turn("forget the milk", Steps(call("delete_lines", "note_id" to 1, "lines" to listOf(1)), { ModelReply("There is no milk in your notes.", emptyList()) }))
+        assertTrue(notes.all().isEmpty())
+        assertTrue(answer, "no milk" in answer && Agent.NOTHING_DONE in answer)
+    }
+
+    @Test fun `the user is told if one of two things was not saved`() {
+        val wrong = call("save_event", "text" to "Dentist Tuesday at 4", "title" to "Dentist", "date" to "2026-12-30", "time" to "16:00")
+        val answer = turn("buy milk. Dentist Tuesday at 4", Steps(call("create_note", "title" to "Shopping", "text" to "milk"), wrong, { ModelReply("Saved.", emptyList()) }))
+        assertTrue(answer, "This part was not saved: Dentist Tuesday at 4" in answer)
+        val right = call("save_event", "text" to "Dentist Tuesday at 4", "title" to "Dentist", "date" to "2026-12-29", "time" to "16:00")
+        assertEquals("Saved.", turn("Dentist Tuesday at 4", Steps(wrong, right, { ModelReply("Saved.", emptyList()) })))
+    }
+
+    @Test fun `through the night`() {
+        fun end(message: String, from: String, to: String): LocalDateTime {
+            agenda.map.clear()
+            save(message, "text" to "x", "title" to "Shift", "date" to "2026-12-26", "time" to from, "end_time" to to)
+            return agenda.map.values.single().end
+        }
+        assertEquals(LocalDateTime.of(2026, 12, 27, 5, 30), end("train 5 pm to 5:30 am", "17:00", "05:30"))
+        assertEquals(LocalDateTime.of(2026, 12, 27, 8, 0), end("shaadi shaam 7 se subah 8 baje tak", "19:00", "08:00"))
+        assertEquals(LocalDateTime.of(2026, 12, 26, 19, 0), end("party 5 to 7", "17:00", "07:00"))
+        assertEquals(LocalDateTime.of(2026, 12, 26, 18, 0), end("class 9 am to 6", "09:00", "06:00"))
+        assertEquals(LocalTime.of(16, 30), DateCheck.parseTime("4.30 pm"))
+        assertEquals(LocalTime.of(16, 0), DateCheck.parseTime("16:00:00+05:30"))
+    }
+
+    @Test fun `a line is never tied to a series`() {
+        agenda.seed("Piano", "2026-12-26T11:00", repeats = true)
+        save("Piano on Saturday at 11, bring books", "text" to "Piano on Saturday at 11, bring books", "title" to "Piano", "date" to "2026-12-26", "time" to "11:00")
+        assertTrue("bring books" in notes.all().single().body && !EventLine.hasEntry(notes.all().single().body))
+        assertTrue(links.map.isEmpty() && agenda.map.size == 1)
+    }
+
+    @Test fun `a deleted note comes back as the same note, and undo can be tried again`() {
+        dentist()
+        val broken = object : EditableAgenda by agenda { override fun remove(before: Entry) = false }
+        val card = cards.first() as Card.Added
+        tools("delete the note").run("delete_note", mapOf("note_id" to 1))
+        assertFalse(ChangeApplier(notes, broken, links).apply(proposal()))
+        assertFalse(ChangeApplier(notes, broken, links).undo(card))
+        assertEquals(dentistLine, notes.get(card.noteId)!!.body)
+        assertTrue(applier().undo(card))
+        assertTrue(notes.all().isEmpty() && agenda.map.isEmpty())
+    }
+
+    @Test fun `the same long message is added once`() {
+        val message = "School trip on Tuesday at 9.\n" + (1..9).joinToString("\n") { "Bring item $it" }
+        repeat(2) { save(message, "text" to "\$MESSAGE", "title" to "School trip", "date" to "2026-12-29", "time" to "09:00") }
+        assertEquals(1, Regex("Bring item 4").findAll(notes.all().single().body).count())
+        assertTrue(cards.last() is Card.Duplicate)
     }
 
     @Test fun `the model gets the dates and the calendar with its second step, if there is one`() {

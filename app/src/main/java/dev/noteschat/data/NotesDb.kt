@@ -11,7 +11,6 @@ import dev.noteschat.core.EventLink
 import dev.noteschat.core.EventLinks
 import dev.noteschat.core.Note
 import dev.noteschat.core.PathIds
-import java.time.LocalTime
 
 class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 3), EditableNotes, PathIds {
 
@@ -126,7 +125,7 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 3)
     val links = object : EventLinks {
         override fun all(): List<EventLink> =
             readableDatabase.rawQuery("SELECT event, note, line, title, start FROM links ORDER BY start", null)
-                .rows { EventLink(getLong(0), getLong(1), getString(2), getString(3), Entry.restore(getString(4))) }
+                .rows { EventLink(getLong(0), getLong(1), getString(2), getString(3), Entry.restore(getString(4)), allDay = 'T' in getString(4)) }
 
         override fun put(link: EventLink) {
             writableDatabase.replaceOrThrow("links", null, ContentValues().apply {
@@ -134,7 +133,7 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 3)
                 put("note", link.note)
                 put("line", link.line)
                 put("title", link.title)
-                put("start", Entry.store(link.start, day = link.start.toLocalTime() == LocalTime.MIDNIGHT))
+                put("start", Entry.store(link.start, day = link.allDay))
             })
         }
 

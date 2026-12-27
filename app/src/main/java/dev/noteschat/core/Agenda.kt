@@ -80,7 +80,7 @@ interface EditableAgenda : AddOnlyAgenda {
 }
 
 /** Which line of a note belongs to a calendar entry. The title and time find the entry again if its number changes. */
-data class EventLink(val event: Long, val note: Long, val line: String, val title: String, val start: LocalDateTime)
+data class EventLink(val event: Long, val note: Long, val line: String, val title: String, val start: LocalDateTime, val allDay: Boolean = false)
 
 interface EventLinks {
     fun all(): List<EventLink>
@@ -133,7 +133,7 @@ object Drift {
                 }
             }
             // Compared by time, not by text: after a change of time zone the text differs, but nothing has moved.
-            if (entry != null && entry.start == link.start) continue
+            if (entry != null && (entry.start == link.start || entry.repeats)) continue
             val new = if (entry == null) EventLine.withoutEntry(line.text) else EventLine.of(line.text, entry)
             if (new == line.text) continue
             val change = Change.ReplaceLine(note.id, note.title, line, new)
@@ -170,17 +170,27 @@ object DateCheck {
     private const val NOT_A_TIME = "(?! ?(?:[ap]\\.?m\\b|baje|o'?clock|बजे|[:.]\\d))"
     private val dayMonth = Regex("(?i)$FROM(\\d{1,2})(?:st|nd|rd|th)? (?:of )?($MONTHS)$TO")
     private val monthDay = Regex("(?i)$FROM($MONTHS)\\.? (\\d{1,2})(?:st|nd|rd|th)?\\b$NOT_A_TIME")
+    private const val SHORT_DAYS = "mon|tues?|wed|thu(?:rs?)?|fri|sat|sun"
     private val repeating = Regex(
-        "(?i)$FROM(?:daily|roz|rozana|(?:every|each|har) (?:other |single |alternate |\\d+(?:st|nd|rd|th)? )?" +
+        "(?i)$FROM(?:daily|everyday|roz|roj|rozana|(?:weekly|monthly|yearly) on|every \\d+(?:st|nd|rd|th)|(?:every|each) (?:$SHORT_DAYS)|" +
+            "(?:every|each|har) (?:other |single |alternate |working |few |two |three |four |six |second |third |do |teen |char |\\d+(?:st|nd|rd|th)? )?" +
             "(?:days?|weeks?|months?|years?|hours?|mornings?|evenings?|afternoons?|nights?|weekdays?|weekends?|$DAYS|$MONTHS|" +
             "din|hafte|mahine|saal|subah|shaa?m|raat)|(?:mon|tues|wednes|thurs|fri|satur|sun)days|" +
             "रोज़?|रोज़|(?:हर|प्रति) (?:दिन|हफ्ते|हफ़्ते|महीने|साल|सुबह|शाम|रात|$DAYS))$TO",
     )
-    private val written = Regex("(?i)(\\d{1,2})(?::(\\d{2}))?(?::\\d{2}(?:\\.\\d+)?)? ?([ap]\\.?m\\.?)?")
+    private val written = Regex("(?i)(\\d{1,2})(?:[:.](\\d{2}))?(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:?\\d{2})? ?([ap]\\.?m\\.?)?")
     private val early = Regex("(?i)\\d ?a\\.?m\\b|${words("morning|night|midnight|early|subah|raat|tadke|savere|सुबह|रात").pattern}")
 
     /** "A day before", "by two days": then the day itself is not the one that is named. */
     private val offset = words("before|after|later|earlier|within|until|till|pehle|baad|days?|weeks?|din|hafte|पहले|बाद|दिन|हफ्ते")
+
+    private val periodic = words("weekly|monthly|yearly|annual")
+    private val morning = Regex("(?i)\\d ?a\\.?m\\b|${words("morning|subah|savere|tadke|सुबह").pattern}")
+
+    /** "Weekly sync Monday at 10" may mean one or all of them. It becomes one entry, and the user is told. */
+    fun maybeRepeats(message: String) = periodic.containsMatchIn(message)
+
+    fun namesMorning(message: String) = morning.containsMatchIn(message)
 
     fun repeats(message: String) = repeating.containsMatchIn(message)
 

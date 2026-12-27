@@ -128,13 +128,14 @@ class PhoneCalendarTest {
 
     @Test fun `the update keeps notes, chat and old cards`() {
         // As version 0.11 left them.
-        app.getDatabasePath("notes.db").parentFile!!.mkdirs()
-        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(app.getDatabasePath("notes.db"), null).use { db ->
+        val file = java.io.File(app.cacheDir, "old.db")
+        val context = object : android.content.ContextWrapper(app) { override fun getDatabasePath(name: String) = file }
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
             db.execSQL("CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL)")
             db.execSQL("INSERT INTO notes VALUES (3, 'Dentist', 'Dr Rao', 5)")
             db.version = 2
         }
-        val db = NotesDb(app)
+        val db = NotesDb(context)
         assertEquals("Dr Rao", db.get(3)!!.body)
         assertTrue(db.links.all().isEmpty())
         val old = """[{"type":"added","id":"a","note":3,"title":"Dentist","text":"Dr Rao","created":true,"undone":false},""" +
