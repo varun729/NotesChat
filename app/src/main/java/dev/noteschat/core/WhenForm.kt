@@ -61,7 +61,7 @@ class WhenForm(private val asker: Asker) {
             }
             null, none -> null
             // On a Sunday, "on Sunday" is not today. A weekday that the user has not written is made up.
-            else -> (1L..7L).map(today::plusDays).first { it.dayOfWeek == DayOfWeek.entries[names.indexOf(day)] }.takeIf { DateCheck.namesWeekday(message) }.also { made = it == null }
+            else -> (1L..7L).map(today::plusDays).first { it.dayOfWeek == DayOfWeek.entries[names.indexOf(day)] }.takeIf { DateCheck.namesWeekday(message) }.also { made = it == null && DateCheck.mayNameWeekday(message) }
         }
     }
 

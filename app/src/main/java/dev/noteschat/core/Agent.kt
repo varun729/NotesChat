@@ -149,6 +149,7 @@ class Agent(
         // It also sometimes says "added" or "deleted" about a change that still waits for the user.
         val said = readable(reply.text.trim()).takeUnless { nothingDone && (claims.containsMatchIn(it) || claimsDone(it) || waits.containsMatchIn(it)) || Kind.entries.any { k -> k.word == it.lowercase() } || brokenCall.containsMatchIn(it) || thinking.containsMatchIn(it) }
             // While something waits, only a sentence about the waiting is certain to be true.
+            ?.takeUnless { tools.notChanged && proposals == 0 && changes.containsMatchIn(it) }
             ?.takeUnless { proposals > 0 && (added > 0 || !waits.containsMatchIn(it) || claims.containsMatchIn(it) || claimsDone.containsMatchIn(it)) }
         val answer = said.orEmpty().ifEmpty {
             when {
@@ -168,6 +169,7 @@ class Agent(
             tools.refused.isNotEmpty() -> "$answer\n\nThis part was not saved: ${tools.refused.joinToString("; ") { it.take(200) }}"
             tools.noEntry.let { it != null && it !in answer } -> "$answer\n\n${tools.noEntry}"
             tools.calendarFailed -> "$answer\n\n$NO_ENTRY"
+            tools.notChanged && added > 0 && proposals == 0 -> "$answer\n\nNothing was removed or changed. If you want that too, please ask for it in a message of its own."
             stopped != null -> "$answer\n\n$STOPPED$reason"
             else -> answer + doubtful
         }
@@ -267,6 +269,7 @@ class Agent(
         private val eventNumber = Regex("(?i)\\[event (\\d{1,9})]")
         private val waits = Regex("(?i)\\b(confirm\\w*|approv\\w*|waiting|pending|pushti)\\b")
 
+        private val changes = Regex("(?i)\\b(changed|deleted|removed|renamed|cancell?ed|moved|updated|hata)\\b|हटा")
         private val claimsItself = Regex("(?i)^\\W*(saved|added|noted)\\b[^:]*$|\\b(I|I've) (have |just |now )*(saved|added|noted|recorded|deleted|removed|cancell?ed|moved|updated|changed|created|set)\\b")
 
         /** Says that something is done, in words that are not used for telling what a note says. */

@@ -110,6 +110,21 @@ class ReviewTest {
         assertNull(event("piano every Saturday at 11 am", form("Saturday", "11", "am")))
     }
 
+    @Test fun `a weekday that the model made up does not matter`() {
+        assertEquals(LocalDateTime.of(2026, 12, 27, 18, 0), event("remind me at 6 to take the clothes in on my birthday", form("Tuesday", "6"), remind = true)!!.start)
+        val call = agenda.seed("Client call", "2026-12-29T10:00")
+        turn("move the client call to 5:30", "change", form("Tuesday", "5"), ModelReply("", listOf(call("change_event", "event_id" to call.id))), ModelReply("Please confirm.", emptyList()))
+        assertEquals(LocalDateTime.of(2026, 12, 29, 17, 30), (cards.single() as Card.Proposal).calendar.single().after!!.start)
+    }
+
+    @Test fun `a change that was not possible is not claimed`() {
+        val list = notes.seed("Shopping", "milk")
+        val answer = turn("milk aa gaya, and add sugar", "save", null, ModelReply("", listOf(call("delete_lines", "note_id" to list.id, "lines" to listOf(1)), call("append_to_note", "note_id" to list.id, "text" to "sugar"))),
+            ModelReply("Milk list se hata diya gaya hai, aur sugar add kar di gayi hai.", emptyList()))
+        assertTrue(answer, answer.startsWith("Saved.") && "Nothing was removed" in answer)
+        assertEquals("milk\nsugar", notes.all().single().body)
+    }
+
     @Test fun `two events in one message each get their own time`() {
         val asker = Answers { intro, q ->
             val second = "Haircut" in intro.substringAfter("only about this part", "")

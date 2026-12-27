@@ -161,6 +161,10 @@ class NoteTools(
         }
     }
 
+    /** The message also asked for a change, which is only possible in a message of its own. */
+    var notChanged = false
+        private set
+
     var gaveUp = false
         private set
 
@@ -206,6 +210,7 @@ class NoteTools(
 
     fun run(name: String, args: Map<String, Any?>): Map<String, Any?> = try {
         val toInstructions = name == "append_to_note" && args.int("note_id")?.toLong() == WithInstructions.ID
+        if (name in kind.blocked && name in CHANGING) notChanged = true
         if (name in kind.blocked || kind == Kind.RULE && name == "append_to_note" && !toInstructions) {
             fail("Not allowed, because this message is ${kind.guidance}")
         }
@@ -659,6 +664,7 @@ class NoteTools(
 
     companion object {
         /** The model writes this instead of retyping a long message, so long text is saved verbatim. */
+        private val CHANGING = setOf("replace_line", "delete_lines", "delete_note", "rename_note", "change_event", "cancel_event")
         const val MESSAGE_TOKEN = "\$MESSAGE"
         const val REMINDERS = "Reminders"
         private val SAVING = setOf("create_note", "append_to_note", "save_event")

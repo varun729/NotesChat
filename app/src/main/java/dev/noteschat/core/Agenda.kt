@@ -282,6 +282,11 @@ object DateCheck {
         return (first..366L).map(today::plusDays).firstOrNull { day -> named.all { it.fits(day) } }
     }
 
+    private val dayLike = words("(?!to|yester|birth|holi|every|some|any|mid|sports|annual)\\p{L}{2,}day|jumm?[ae]|budh|mangal|guru|shukra?|shani|itvar|\\p{L}{3,}[vw]aa?r|जुमे|जुम्मे")
+
+    /** Whether a word could be a weekday that [weekdays] does not know, such as "jumma" or "thrusday". */
+    fun mayNameWeekday(text: String) = dayLike.containsMatchIn(text)
+
     fun namesWeekday(text: String) = weekdays.values.any { it.containsMatchIn(text) }
 
     /** The weekdays in the text, also short ones. Only for text that is known to name days, because "sun" is a word too. */
