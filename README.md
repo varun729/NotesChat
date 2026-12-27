@@ -99,6 +99,10 @@ Measured with Gemma and reasoning, on two CPU cores, one run each (`scripts/benc
 | 35 requests about events and reminders (`calendar.txt`), version 0.14 | 35 |
 | The 54 requests below, with a calendar connected | 50 (51 without) |
 
+## New tasks
+
+Once your notes have changed, the next message counts as a new task: the model starts afresh and sees none of the chat before it. That is so whether the change came from the chat, from your answer to a card, or from Obsidian. As long as nothing changed, as after a question, the last messages stay in view, so "and when is it?" works.
+
 ## Alarms
 
 "Set an alarm for 6 am", "wake me in 20 minutes", "alarm at 6:30 on weekdays" or "subah 6 baje jaga dena" makes a card. *Set alarm* on it sends the alarm to the phone's Clock app. It waits for that tap because Android lets no app take an alarm back, see the alarms that exist, or change them. A single alarm can be at most 24 hours away, since Android passes on only the hour and minute. For later days the app suggests a calendar reminder.

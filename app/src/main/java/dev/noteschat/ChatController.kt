@@ -25,6 +25,7 @@ import dev.noteschat.core.ProposalStatus
 import dev.noteschat.core.Recordings
 import dev.noteschat.core.Similar
 import dev.noteschat.core.Speech
+import dev.noteschat.core.Tasks
 import dev.noteschat.core.VaultNotes
 import dev.noteschat.core.WithInstructions
 import dev.noteschat.core.describe
@@ -914,6 +915,11 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         )
     }
 
+    private val tasks = Tasks(
+        load = { settings.getString(TASK, "").orEmpty() to settings.getLong(TASK_FROM, 0) },
+        save = { stamp, from -> settings.edit().putString(TASK, stamp).putLong(TASK_FROM, from).commit() },
+    )
+
     private suspend fun answer(text: String, earlier: List<ChatMessage>, recording: String?) = engineLock.withLock {
         val reply = db.insertMessage(false, "")
         add(reply)
@@ -922,18 +928,29 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             edit(reply.id) { it.copy(text = "The model isn't loaded yet. Please try again in a moment.") }
             return@withLock
         }
-        val heard = synchronized(events) { events.toList().also { events.clear() } }
+        val mine = _messages.value.last { it.fromUser }.id
+        val from = try {
+            tasks.startOf(mine, store.all(), _instructions.value)
+        } catch (e: Exception) {
+            Log.w(TAG, "The notes were not compared, so this counts as a new task", e)
+            mine
+        }
+        val isNew = from == mine
+        // What a finished task said and did must not mix with a new one.
+        val task = earlier.filter { it.id >= from }.takeLast(4)
+        if (isNew) gemma.reset()
+        val heard = synchronized(events) { events.toList().also { events.clear() } }.takeUnless { isNew }.orEmpty()
         val pending = earlier.flatMap { it.cards }.filterIsInstance<Card.Proposal>()
             .filter { it.status == ProposalStatus.PENDING }.map { it.change }
         _calendar.value = calendarNow()
         val withCalendar = usesCalendar
-        Log.i(TAG, "Reply ${reply.id} starts: ${gemma.which}, reasoning ${_reasoning.value}, calendar ${_calendar.value}, vault ${vaultOpen.value}, ${pending.size} waiting")
+        Log.i(TAG, "Reply ${reply.id} starts: ${gemma.which}, reasoning ${_reasoning.value}, calendar ${_calendar.value}, vault ${vaultOpen.value}, ${pending.size} waiting, ${if (isNew) "new task" else "same task"}")
         var kind: Kind? = null
         ReplyService.start(context)
         if (gemma.which == LocalModel.GEMMA && _precise.value) settings.edit().putBoolean(TRYING_PRECISE, foreground).commit()
         val final = try {
             gemma.beginTurn(
-                recentChat = earlier.takeLast(4).map { "${if (it.fromUser) "User" else "You"}: ${it.text.take(300)}" },
+                recentChat = task.map { "${if (it.fromUser) "User" else "You"}: ${it.text.take(300)}" },
                 currentInstructions = _instructions.value,
                 withCalendar = withCalendar,
             )
@@ -952,7 +969,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 pending = pending,
                 newId = { UUID.randomUUID().toString() },
                 recording = recording,
-                earlier = earlier.takeLast(4).map { it.text },
+                earlier = task.map { it.text },
                 onKind = {
                     _kind.value = it
                     kind = it
@@ -1348,6 +1365,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val TRYING = "trying"
         const val PRECISE = "precise"
         const val TRYING_PRECISE = "trying_precise"
+        const val TASK = "task"
+        const val TASK_FROM = "task_from"
         const val VAULT = "vault"
         const val INSTRUCTIONS = "text"
         const val NAMES = "names"
