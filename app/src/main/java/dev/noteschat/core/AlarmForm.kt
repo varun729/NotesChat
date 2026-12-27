@@ -19,12 +19,12 @@ class AlarmForm(private val asker: Asker) {
     /** Null if the message is not about an alarm after all, as in "the fire alarm needs a battery". */
     suspend fun read(message: String, now: LocalDateTime, newId: () -> String): AlarmAnswer? {
         val intro = "Read this message from a user.\nMessage: \"${message.take(1500)}\"\n" +
-            "In Hindi: uthana and jagana are to wake somebody, roz is every day, baje is o'clock.\n\n"
+            "In Hindi: uthana and jagana are to wake somebody, roz is every day, baje is o'clock.\nAnswer every question with one of its options and nothing else.\n\n"
         var label = ""
         var rest = false
         var often: String? = null
         val what = asker.interview(intro) { ask ->
-            val what = Options.pick(ask, "What does the user want?", listOf(SET, CANCEL, ASK, OTHER))
+            val what = Options.pick(ask, "What does the user want? set: a new alarm on the phone's clock, or to be woken up. cancel: change or remove an alarm. ask: know which alarms there are. other: anything else, such as a note.", listOf(SET, CANCEL, ASK, OTHER))
             if (what == SET) {
                 rest = Options.pick(ask, "Does the user also want something else, besides the alarm?", listOf("yes", "no")) == "yes"
                 if (repeats(message)) often = Options.pick(ask, "How often does the alarm ring?", listOf("every day", "Monday to Friday", "weekends", "certain days"))
@@ -81,10 +81,10 @@ class AlarmForm(private val asker: Asker) {
         .takeUnless { it.isBlank() || nothing.containsMatchIn(it) || Numbers.unknown(it, listOf(message)).isNotEmpty() || NoteSearch.covered(it, message) < 0.5 }.orEmpty()
 
     companion object {
-        private const val SET = "set an alarm on the phone's clock"
-        private const val CANCEL = "cancel or change an alarm"
-        private const val ASK = "ask about an alarm"
-        private const val OTHER = "something else"
+        private const val SET = "set"
+        private const val CANCEL = "cancel"
+        private const val ASK = "ask"
+        private const val OTHER = "other"
         private const val AGAIN = "Please say it again with the days."
 
         /** The next message answers this one. */

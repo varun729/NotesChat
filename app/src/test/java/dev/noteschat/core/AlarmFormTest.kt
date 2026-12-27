@@ -12,7 +12,7 @@ import org.junit.Test
 class AlarmFormTest {
     /** A Sunday evening. */
     private val now = LocalDateTime.of(2026, 12, 27, 21, 50, 40)
-    private val set = "What does the user want" to "set an alarm on the phone's clock"
+    private val set = "What does the user want" to "set"
 
     private fun read(message: String, vararg answers: Pair<String, String>, at: LocalDateTime = now) =
         runBlocking { AlarmForm(FakeAsker(*answers, "also want" to "no", "alarm for" to "nothing")).read(message, at) { "a" } }
@@ -45,9 +45,9 @@ class AlarmFormTest {
         // Tomorrow at 11 pm is more than 24 hours away: the clock would ring tonight.
         assertNull(read("alarm tomorrow at 11 pm", set, *time("11", "pm", "tomorrow"))!!.card)
         assertTrue("has passed" in read("alarm today at 5 pm", set, *time("5", "pm", "today"))!!.text)
-        assertTrue("Clock app" in read("cancel my 6 am alarm", "What does the user want" to "cancel or change an alarm")!!.text)
-        assertTrue("does not let me see" in read("is my alarm on?", "What does the user want" to "ask about an alarm")!!.text)
-        assertNull(read("the fire alarm needs a battery", "What does the user want" to "something else"))
+        assertTrue("Clock app" in read("cancel my 6 am alarm", "What does the user want" to "cancel")!!.text)
+        assertTrue("does not let me see" in read("is my alarm on?", "What does the user want" to "ask")!!.text)
+        assertNull(read("the fire alarm needs a battery", "What does the user want" to "other"))
     }
 
     @Test fun `without a time it asks`() = assertTrue(read("wake me up tomorrow", set, "say a time" to "no", "say a day" to "yes", "Which day does" to "tomorrow")!!.text == AlarmForm.ASK_TIME)
