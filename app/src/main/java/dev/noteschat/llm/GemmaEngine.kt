@@ -89,6 +89,7 @@ class GemmaEngine private constructor(
     private var base: Conversation?,
     private var instructions: String,
     private var reasoning: Boolean,
+    private var calendar: Boolean = false,
 ) : ChatModel, Decider {
 
     private var conversation: Conversation? = null
@@ -110,34 +111,35 @@ class GemmaEngine private constructor(
     private var sawOutput = false
 
     /** Processes the system prompt again if the user's instructions have changed. Ends the running conversation. */
-    fun prepare(currentInstructions: String, reason: Boolean = reasoning) {
-        if (base != null && currentInstructions == instructions && reason == reasoning) return
+    fun prepare(currentInstructions: String, reason: Boolean = reasoning, withCalendar: Boolean = calendar) {
+        if (base != null && currentInstructions == instructions && reason == reasoning && withCalendar == calendar) return
         // The old conversations are closed first, so that two sets of caches never exist at once.
         reset()
         base?.let { runCatching { it.close() } }
         base = null
         instructions = currentInstructions
         reasoning = reason
-        base = engine.createConversation(conversationConfig(currentInstructions, which, reasoning))
+        calendar = withCalendar
+        base = engine.createConversation(conversationConfig(currentInstructions, which, reasoning, calendar))
     }
 
     /** Call before each user message. [recentChat] is used only if a fresh conversation is needed. */
-    fun beginTurn(recentChat: List<String>, currentInstructions: String) {
+    fun beginTurn(recentChat: List<String>, currentInstructions: String, withCalendar: Boolean = false) {
         stopped = false
         startedAt = SystemClock.elapsedRealtime()
         sawOutput = false
         this.recentChat = recentChat
-        prepare(currentInstructions)
+        prepare(currentInstructions, withCalendar = withCalendar)
         val start = checkNotNull(base)
         val current = conversation
-        if (current != null && current.getTokenCount() > start.getTokenCount() + which.rolloverTokens) reset()
+        if (current != null && current.getTokenCount() > start.getTokenCount() + (if (calendar) which.rolloverTokens / 3 else which.rolloverTokens)) reset()
         if (conversation == null) {
             recap = recentChat
             conversation = try {
                 start.clone()
             } catch (e: LiteRtLmJniException) {
                 Log.w(TAG, "Could not clone, so the system prompt is processed again", e)
-                engine.createConversation(conversationConfig(instructions, which, reasoning))
+                engine.createConversation(conversationConfig(instructions, which, reasoning, calendar))
             }
         }
     }
@@ -295,9 +297,9 @@ class GemmaEngine private constructor(
         private const val DECISION_TOKENS = 12
         private const val MAX_ANSWER_TOKENS = 200
 
-        private fun conversationConfig(instructions: String, which: LocalModel, reasoning: Boolean) = ConversationConfig(
-            systemInstruction = Contents.of(Prompt.system(instructions, which.room)),
-            tools = (if (which.room == Room.SMALL) ToolSpecs.short else ToolSpecs.all).map { tool(Declared(it)) },
+        private fun conversationConfig(instructions: String, which: LocalModel, reasoning: Boolean, calendar: Boolean) = ConversationConfig(
+            systemInstruction = Contents.of(Prompt.system(instructions, which.room, calendar)),
+            tools = (if (which.room == Room.SMALL) ToolSpecs.short else if (calendar) ToolSpecs.all + ToolSpecs.calendar else ToolSpecs.all).map { tool(Declared(it)) },
             automaticToolCalling = false,
             samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.2),
             thinkingConfig = ThinkingConfig(enableThinking = reasoning, thinkingTokenBudget = if (reasoning) which.thoughtTokens else 0),
@@ -305,7 +307,7 @@ class GemmaEngine private constructor(
         )
 
         /** Takes several seconds, and longer the first time, when the GPU programs are compiled. With [forSpeech], only [transcribe] is made ready. */
-        fun load(which: LocalModel, modelPath: String, instructions: String, reasoning: Boolean, forSpeech: Boolean = false): GemmaEngine {
+        fun load(which: LocalModel, modelPath: String, instructions: String, reasoning: Boolean, forSpeech: Boolean = false, calendar: Boolean = false): GemmaEngine {
             val engine = Engine(
                 EngineConfig(
                     modelPath = modelPath,
@@ -318,8 +320,8 @@ class GemmaEngine private constructor(
             try {
                 engine.initialize()
                 ExperimentalFlags.enableConversationConstrainedDecoding = true
-                val base = if (forSpeech) null else engine.createConversation(conversationConfig(instructions, which, reasoning))
-                return GemmaEngine(engine, which, base, instructions, reasoning)
+                val base = if (forSpeech) null else engine.createConversation(conversationConfig(instructions, which, reasoning, calendar))
+                return GemmaEngine(engine, which, base, instructions, reasoning, calendar)
             } catch (e: Throwable) {
                 if (engine.isInitialized()) runCatching { engine.close() }
                 throw e

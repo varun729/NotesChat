@@ -6,10 +6,13 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import dev.noteschat.core.EditableNotes
+import dev.noteschat.core.Entry
+import dev.noteschat.core.EventLink
+import dev.noteschat.core.EventLinks
 import dev.noteschat.core.Note
 import dev.noteschat.core.PathIds
 
-class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 2), EditableNotes, PathIds {
+class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 3), EditableNotes, PathIds {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.enableWriteAheadLogging()
@@ -26,6 +29,7 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 2)
         )
         db.execSQL("CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE)")
         db.execSQL("CREATE TABLE IF NOT EXISTS trash (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS links (event INTEGER PRIMARY KEY, note INTEGER NOT NULL, line TEXT NOT NULL, title TEXT NOT NULL, start TEXT NOT NULL)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = onCreate(db)
@@ -115,6 +119,27 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 2)
 
     fun forgetFiles() {
         writableDatabase.delete("files", null, null)
+    }
+
+    /** Which line belongs to which calendar entry. */
+    val links = object : EventLinks {
+        override fun all(): List<EventLink> =
+            readableDatabase.rawQuery("SELECT event, note, line, title, start FROM links ORDER BY start", null)
+                .rows { EventLink(getLong(0), getLong(1), getString(2), getString(3), Entry.restore(getString(4)), allDay = 'T' in getString(4)) }
+
+        override fun put(link: EventLink) {
+            writableDatabase.replaceOrThrow("links", null, ContentValues().apply {
+                put("event", link.event)
+                put("note", link.note)
+                put("line", link.line)
+                put("title", link.title)
+                put("start", Entry.store(link.start, day = link.allDay))
+            })
+        }
+
+        override fun remove(event: Long) {
+            writableDatabase.delete("links", "event = ?", arrayOf("$event"))
+        }
     }
 
     // Chat history

@@ -7,6 +7,7 @@ A chat interface to your notes, with a language model running on the phone: Gemm
 - **Edits, renames and deletions** appear as a card showing the exact text affected. Nothing happens until you tap the button or type "yes".
 - **Questions** are answered from your notes.
 - **Dates:** "tomorrow" is saved with its date. Lines with a weekday get the day they were noted.
+- **Calendar and reminders:** once connected, "dentist on Tuesday at 4" or "remind me tomorrow at 11 to call the bank" goes in a note and in your calendar, which Samsung Calendar shows and alerts for.
 - **Speech:** tap the microphone and talk in Hindi, English or a mix, for up to three minutes. The words appear in the input box in Roman letters. Nothing is used until you have checked them and tapped Send.
 - **Voice recordings:** while listening, turn on *Keep the recording, up to 30 seconds*. The sound is stored with the note you send and can be played from it.
 - **Instructions:** say something like "from now on, all my todo tasks should go in one note", or open *Instructions* in the menu. They apply to every later message. "Add a rule: ..." only ever adds below the others. "Reorganise my rules into one paragraph" suggests a new wording, which replaces the old one once you confirm it.
@@ -74,6 +75,29 @@ On 52 new lines (English, Hindi and Hinglish) that were not used to choose the l
 |---|---|---|
 | By meaning | 20 of 26 | 3 of 26 |
 | By shared words only | 10 of 26 | 1 of 26 |
+
+## Calendar and reminders
+
+Optional, and only with Gemma. The app has no alerts of its own: it writes to Android's calendar storage, and Samsung Calendar (or any calendar app) shows the entries, alerts, and syncs them with Google.
+
+**Set up once:** create a calendar named exactly `Notes Chat` at [calendar.google.com](https://calendar.google.com) in a browser, because Android apps can't create one in a Google account. Check in Samsung Calendar that it is switched on. Then choose *Calendar and reminders* in the app's menu and allow access.
+
+- The app writes only to the calendar named `Notes Chat`. If that one is switched off in Samsung Calendar, Android gives no alerts for it, and the app says so. It reads the others that are switched on, to answer questions such as "am I free on Monday?".
+- **Events** last an hour unless you say otherwise, with an alert 30 minutes before. **Reminders** alert at their time, or at 9:00 if you gave only a day. A day without a time makes an all-day event, with an alert the day before.
+- The note gets the date and the words "calendar entry created", for example `Dentist Tuesday at 4 (Tue 29 Dec 2026, 4:00 pm, calendar entry created)`. That is written only after the entry exists. Lines go in the note that your instructions name or that fits, or in "Reminders".
+- Adding happens immediately, and one *Undo* takes back both. Moving, cancelling or marking done (✓) is one confirmation for both. If either has changed since, neither is touched. The note is changed first, because it can be put back exactly if the calendar then fails.
+- If the calendar can't be written, the text is still saved in the notes, and the app says that there is no entry.
+- If you move or delete an entry in a calendar app, Notes Chat offers to update the note the next time you open it, unless another change is still waiting for your answer. If you edit the line in Obsidian, the calendar stays as it is.
+- Repeating events are shown but can't be created or changed here. Anything repeating is saved as a note only. Words such as "weekly sync Monday at 10" can mean either, so they make one entry.
+
+`DateCheck` in `core/Agenda.kt` compares the model's date with the words in the message ("Tuesday", "kal", "3 January") and sends it back once if they don't agree. The model holds `AddOnlyAgenda`, which can't change or remove entries; only `ChangeApplier` can, after your answer.
+
+Measured with Gemma and reasoning, on two CPU cores, one run each (`scripts/bench`). The date of every entry that was added was right.
+
+| | Right |
+|---|---|
+| 33 requests about events and reminders (`calendar.txt`) | 32 |
+| The 54 requests below, with a calendar connected | 50 (51 without) |
 
 ## Consolidating notes
 
@@ -187,7 +211,7 @@ The model is unloaded after five minutes in the background. The time taken by th
 
 ## Privacy
 
-Internet access is used only for the model downloads. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off. **Export** in the notes list shares the text of all notes, without the recordings. Uninstalling the app deletes the instructions, the chat, the models and any notes still in the app, but nothing in the vault.
+Internet access is used only for the model downloads. If you connect a calendar that is in a Google account, Google gets the title, time and place of each entry through Android's own syncing, and nothing else from your notes. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off. **Export** in the notes list shares the text of all notes, without the recordings. Uninstalling the app deletes the instructions, the chat, the models and any notes still in the app, but nothing in the vault.
 
 ## License
 

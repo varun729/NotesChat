@@ -3,11 +3,13 @@ import dev.noteschat.llm.*
 import kotlinx.coroutines.runBlocking
 import java.io.File
 
-/** Whole turns with a real model: message in, resulting cards and answer checked. args: model name, model file, meaning file, scenarios, first, count, "think" or "plain" */
+/** Whole turns with a real model: message in, resulting cards and answer checked. args: model name, model file, meaning file, scenarios, first, count, "think" or "plain", "calendar" to connect one */
 object E2e {
     @JvmStatic fun main(a: Array<String>) = runBlocking {
         val which = LocalModel.valueOf(a[0])
         val engine = GemmaEngine.load(which, a[1], "", reasoning = a[6] == "think")
+        val withCalendar = a.getOrNull(7) == "calendar"
+        val today = java.time.LocalDateTime.of(2026, 12, 25, 13, 0)
         val meaning = EgMeaning(a[2])
         val lines = File(a[3]).readLines()
         val base = lines.filter { it.startsWith("NOTE|") }.map { it.split("|") }
@@ -18,11 +20,21 @@ object E2e {
             val f = FakeNotes(); base.forEach { f.seed(it[1], it[2].replace(";", "\n")) }
             val notes = WithInstructions(f, object : InstructionStore { override var text = rules.replace(";", "\n") })
             val cards = mutableListOf<Card>(); var n = 0
+            // EVENT|title|start|minutes|own, repeats or other|text|note: an own event also has its line in that note.
+            val agenda = FakeAgenda(); val links = FakeLinks()
+            lines.filter { it.startsWith("EVENT|") }.map { it.split("|") }.forEach { e ->
+                val entry = agenda.seed(e[1], e[2], e[3].toLong(), e[4] != "other", e[4] == "repeats", if (e[4] == "other") "Work" else Entry.NAME)
+                if (e.size > 6) {
+                    val line = EventLine.of(e[5], entry)
+                    val note = f.map.values.find { it.title == e[6] }?.also { f.append(it.id, line) } ?: f.create(e[6], line)
+                    links.put(EventLink(entry.id, note.id, line, entry.title, entry.start))
+                }
+            }
             var kind = ""; val t = System.nanoTime()
             engine.reset()
             val answer = try {
-                engine.beginTurn(emptyList(), rules.replace(";", "\n"))
-                Agent(engine, notes, meaning, which.room, engine).run(msg, java.time.LocalDateTime.of(2026, 12, 25, 13, 0), emptyList(), emptyList(),
+                engine.beginTurn(emptyList(), rules.replace(";", "\n"), withCalendar)
+                Agent(engine, notes, meaning, which.room, agenda.takeIf { withCalendar }, links, engine).run(msg, today, emptyList(), emptyList(),
                     { "c${n++}" }, null, { kind = it.word }, { cards += it }, {})
             } catch (e: Exception) { "ERROR ${e.message?.take(150)}" }
             val s = (System.nanoTime() - t) / 1e9; times += s
@@ -35,8 +47,8 @@ object E2e {
     }
 
     fun show(c: Card) = when (c) {
-        is Card.Added -> "ADD(${c.noteTitle}: ${c.text.replace("\n", "/")})"
-        is Card.Proposal -> "ASK(${c.change.describe()})"
+        is Card.Added -> "ADD(${c.noteTitle}: ${c.text.replace("\n", "/")})${c.entry?.let { " EVENT(${it.title} ${it.start}${if (it.allDay) " all day" else ""}${if (it.reminder) " remind" else ""})" }.orEmpty()}"
+        is Card.Proposal -> "ASK(${c.change.describe()})${c.calendar.joinToString("") { " EVENT(${it.before.title} -> ${it.after?.let { e -> "${e.title} ${e.start}" } ?: "gone"})" }}"
         is Card.Duplicate -> "DUP(${c.text})"
         is Card.Similar -> "SIM"
         else -> "?"
@@ -64,6 +76,12 @@ object E2e {
                 "ren" -> change { it is Change.RenameNote && it.noteTitle == p[1] && has(it.newTitle, p[2]) }
                 "rule" -> take { it is Card.Added && it.noteId == WithInstructions.ID && has(it.text, p[1]) }
                 "ans" -> has(answer, p[1])
+                // ev~title~start~remind, allday or event~note title
+                "ev" -> take { it is Card.Added && it.entry != null && has(it.entry!!.title + " " + it.text, p[1]) && "${it.entry!!.start}" == p[2] &&
+                    (p.size < 4 || p[3] == (if (it.entry!!.allDay) "allday" else if (it.entry!!.reminder) "remind" else "event")) && (p.size < 5 || it.noteTitle == p[4]) }
+                "move" -> take { it is Card.Proposal && it.calendar.any { c -> has(c.before.title, p[1]) && "${c.after?.start}" == p[2] } }
+                "done" -> take { it is Card.Proposal && it.calendar.any { c -> has(c.before.title, p[1]) && c.after?.title.orEmpty().startsWith("✓") } }
+                "gone" -> take { it is Card.Proposal && it.calendar.any { c -> has(c.before.title, p[1]) && c.after == null } }
                 "chat" -> answer.isNotBlank() && !answer.startsWith("ERROR") && "couldn't work" !in answer
                 else -> error(w)
             }

@@ -14,8 +14,8 @@ android {
         applicationId = "dev.noteschat"
         minSdk = 34
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.11"
+        versionCode = 14
+        versionName = "0.12"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -53,7 +53,7 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
-// Names the APK after its version, for example NotesChat-0.2-release.apk.
+// Names the APK after its version, for example NotesChat-0.12-release.apk.
 base { archivesName = "NotesChat-${android.defaultConfig.versionName}" }
 
 kotlin {

@@ -1,0 +1,42 @@
+NOTE|Shopping list|milk;eggs;coffee
+NOTE|Kavya school|Class teacher is Ms Iyer;School bus number 14
+NOTE|Guest wifi|Guest wifi password is mango-4471
+NOTE|Car|Tyres changed in October
+EVENT|Dentist|2026-12-29T16:00|60|own|Dentist with Dr Rao on Tuesday at 4|Dentist
+EVENT|Call the bank|2026-12-26T11:00|15|own|Call the bank about the home loan|Reminders
+EVENT|Team review|2026-12-28T10:00|60|other
+EVENT|Piano class|2026-12-26T17:00|60|repeats
+EVENT|Plumber|2026-12-30T10:00|60|own|Plumber comes to fix the kitchen tap|Home repairs
+T|save||Haircut tomorrow at 6 pm|ev~haircut~2026-12-26T18:00
+T|save||remind me on Monday to pay the electricity bill|ev~electricity~2026-12-28T09:00~remind
+T|save||kal subah 8 baje Ravi ko phone karna yaad dilana|ev~Ravi~2026-12-26T08:00~remind
+T|save||lunch with Meera on 3 January at 1 at Truffles|ev~Meera~2027-01-03T13:00~event
+T|save||Kavya has a parent teacher meeting next Wednesday at 9:30|ev~parent~2026-12-30T09:30
+T|save||remind me at 6 to take the clothes in|ev~clothes~2026-12-25T18:00~remind
+T|save||Kavya's sports day is on 9 January|ev~sports~2027-01-09T00:00~allday
+T|save||parso shaam 7 baje movie|ev~movie~2026-12-27T19:00
+T|save||flight to Pune on 2 January at 5:40 am|ev~Pune~2027-01-02T05:40
+T|save||car insurance is due on 15 January|ev~insurance~2027-01-15T00:00 OR ev~insurance~2027-01-15T09:00~remind
+T|save||buy bread and butter|add~Shopping list~bread,butter
+T|save||need to fix the balcony light sometime|add~*~balcony
+T|save||tyre pressure should be 33 psi|add~*~33
+T|save||yoga every Sunday at 7 am|add~*~7 am
+T|save|Everything about Kavya goes in the note Kavya school|Kavya's dance practice on Sunday at 5|ev~dance~2026-12-27T17:00~event~Kavya school
+T|question||what's on tomorrow?|ans~bank,piano
+T|question||am I free on Monday morning?|ans~review OR ans~10
+T|question||when is the dentist?|ans~(29|Tuesday),4
+T|question||kal kya kya hai?|ans~bank,piano
+T|question||what do I have between 10 and 20 January?|chat
+T|question||wifi password kya hai?|ans~4471
+T|change||move the dentist to 5:30|move~dentist~2026-12-29T17:30
+T|change||plumber ab Thursday ko 11 baje aayega|move~plumber~2026-12-31T11:00
+T|change||bank wala call ho gaya|done~bank OR gone~bank
+T|change||shift the bank call to Monday same time|move~bank~2026-12-28T11:00
+T|change||eggs aa gaye|del~eggs
+T|delete||cancel the dentist appointment|gone~dentist
+T|delete||plumber nahi aa raha, cancel karo|gone~plumber
+T|delete||remove milk from the shopping list|del~milk
+T|other||move the team review to 3 pm|chat
+T|other||cancel tomorrow's piano class|chat
+T|other||from now on put all school things in the note Kavya school|rule~school
+T|other||good evening|chat

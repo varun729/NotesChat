@@ -10,6 +10,8 @@ import dev.noteschat.core.Change
 import dev.noteschat.core.ChangeApplier
 import dev.noteschat.core.Confirmation
 import dev.noteschat.core.Consolidation
+import dev.noteschat.core.Drift
+import dev.noteschat.core.EventLine
 import dev.noteschat.core.EditableNotes
 import dev.noteschat.core.InstructionStore
 import dev.noteschat.core.Kind
@@ -24,6 +26,7 @@ import dev.noteschat.core.WithInstructions
 import dev.noteschat.core.describe
 import dev.noteschat.data.ChatMessage
 import dev.noteschat.data.NotesDb
+import dev.noteschat.data.PhoneCalendar
 import dev.noteschat.llm.GemmaEngine
 import dev.noteschat.llm.LocalModel
 import dev.noteschat.llm.MeaningEngine
@@ -72,6 +75,17 @@ sealed interface VoiceState {
     data object Writing : VoiceState
 }
 
+/** Whether things with a day or time go in the phone's calendar too. */
+sealed interface CalendarState {
+    data object Off : CalendarState
+    data object NotAllowed : CalendarState
+
+    /** The user has not made the calendar yet, or it has not reached the phone. */
+    data object Missing : CalendarState
+    /** Without [shown], it is switched off in the calendar app and gives no alerts. */
+    data class Ready(val account: String, val shown: Boolean = true) : CalendarState
+}
+
 /** Holds the app's state for as long as the process lives. */
 class ChatController(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -118,6 +132,11 @@ class ChatController(private val context: Context) {
     val reasoning: StateFlow<Boolean> = _reasoning.asStateFlow()
     private val _modelNotice = MutableStateFlow<String?>(null)
     val modelNotice: StateFlow<String?> = _modelNotice.asStateFlow()
+    private val phoneCalendar = PhoneCalendar(context)
+    private val _calendar = MutableStateFlow<CalendarState>(CalendarState.Off)
+    val calendar: StateFlow<CalendarState> = _calendar.asStateFlow()
+    private val _offerCalendar = MutableStateFlow(settings.getBoolean(OFFER_CALENDAR, true))
+    val offerCalendar: StateFlow<Boolean> = _offerCalendar.asStateFlow()
     private val meaningFile = ModelFile.meaning(context)
     val modelSize get() = modelFile.size
     val meaningSize get() = meaningFile.size
@@ -196,14 +215,15 @@ class ChatController(private val context: Context) {
             _modelNotice.value = "The app closed while ${LocalModel.BOLT.title} was working, so it is back to ${LocalModel.GEMMA.title}."
         }
         scope.launch { countLeft() }
+        checkCalendar()
         // Version 0.9 kept old texts here. Undoing now works from the vault's trash.
         File(context.filesDir, "undo").deleteRecursively()
         // Gets the changed system prompt ready while the user reads, instead of at the next message.
         scope.launch {
-            combine(_instructions, _reasoning) { text, reason -> text to reason }.drop(1).collectLatest { (text, reason) ->
+            combine(_instructions, _reasoning, _calendar) { text, reason, _ -> text to reason }.drop(1).collectLatest { (text, reason) ->
                 engineLock.withLock {
                     try {
-                        engine?.prepare(text, reason)
+                        engine?.prepare(text, reason, usesCalendar)
                     } catch (e: Exception) {
                         Log.w(TAG, "The instructions will be prepared with the next message", e)
                     }
@@ -218,6 +238,10 @@ class ChatController(private val context: Context) {
     fun onForeground() {
         foreground = true
         releaseJob?.cancel()
+        scope.launch {
+            _calendar.value = calendarNow()
+            tellCalendarChanges()
+        }
         scope.launch { refreshNotes() } // The vault may have been edited in Obsidian.
         if (engine == null && modelJob?.isActive != true) modelJob = scope.launch { prepareModel() }
         if (meaning == null && meaningJob?.isActive != true) meaningJob = scope.launch { prepareMeaning() }
@@ -355,7 +379,7 @@ class ChatController(private val context: Context) {
             _model.value = ModelState.Loading
             _model.value = try {
                 trying(foreground)
-                engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value)
+                engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value, calendar = usesCalendar)
                 trying(false)
                 ModelState.Ready
             } catch (e: Throwable) { // Includes a missing native library.
@@ -414,6 +438,71 @@ class ChatController(private val context: Context) {
 
     fun dismissModelNotice() {
         _modelNotice.value = null
+    }
+
+    // Calendar
+
+    private fun calendarNow(): CalendarState = when {
+        !settings.getBoolean(CALENDAR, false) -> CalendarState.Off
+        !phoneCalendar.allowed -> CalendarState.NotAllowed
+        else -> try {
+            phoneCalendar.own()?.let { CalendarState.Ready(it.account, it.shown) } ?: CalendarState.Missing
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "The calendar can't be read", e)
+            CalendarState.Missing
+        }
+    }
+
+    /** Bolt has no room for the extra tools. */
+    private val usesCalendar get() = _calendar.value is CalendarState.Ready && _which.value == LocalModel.GEMMA
+
+    /** The user may have made or removed the calendar, or changed the permission, in another app. */
+    fun checkCalendar() {
+        scope.launch { _calendar.value = calendarNow() }
+    }
+
+    fun useCalendar(on: Boolean) {
+        settings.edit().putBoolean(CALENDAR, on).putBoolean(OFFER_CALENDAR, false).commit()
+        _offerCalendar.value = false
+        checkCalendar()
+    }
+
+    fun declineCalendar() {
+        settings.edit().putBoolean(OFFER_CALENDAR, false).apply()
+        _offerCalendar.value = false
+    }
+
+    private fun applier() = ChangeApplier(store, phoneCalendar.takeIf { it.allowed }, db.links)
+
+    /** Notes whose entry was changed in a calendar app come up as suggestions under the answer. */
+    private fun suggestAfterCalendarChanges(messageId: Long, pending: List<Change>) {
+        val found = calendarChanges(pending)
+        if (found.isNotEmpty()) edit(messageId) { it.copy(cards = it.cards + found) }
+    }
+
+    /** The same when the app comes to the front, as a message of its own. */
+    private suspend fun tellCalendarChanges() {
+        if (!usesCalendar) return
+        historyLoaded.join() // Or a suggestion that is already waiting would come twice.
+        engineLock.withLock {
+            val pending = _messages.value.flatMap { it.cards }.filterIsInstance<Card.Proposal>()
+                .filter { it.status == ProposalStatus.PENDING }.map { it.change }
+            // Another question now would make it unclear what a typed "yes" is for. This one can wait.
+            if (pending.isNotEmpty()) return
+            val found = calendarChanges(pending)
+            if (found.isEmpty()) return
+            val message = db.insertMessage(false, CALENDAR_CHANGED)
+            add(message)
+            edit(message.id) { it.copy(cards = found) }
+        }
+    }
+
+    private fun calendarChanges(pending: List<Change>): List<Card> = try {
+        Drift.find(phoneCalendar, db.links, store, LocalDateTime.now(), pending)
+            .map { (change, reason) -> Card.Proposal(UUID.randomUUID().toString(), change, reason = reason) }
+    } catch (e: Exception) {
+        Log.w(TAG, "Notes and calendar were not compared", e)
+        emptyList()
     }
 
     // Speech
@@ -479,7 +568,7 @@ class ChatController(private val context: Context) {
             listener = null
             withContext(NonCancellable) {
                 try {
-                    engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value)
+                    engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value, calendar = usesCalendar)
                 } catch (e: Throwable) {
                     Log.e(TAG, "Model did not load again after speech", e)
                     _model.value = ModelState.Failed(e.message ?: "Unknown error")
@@ -561,7 +650,7 @@ class ChatController(private val context: Context) {
 
     /** If the model put the text of a kept recording in no note, it goes to a note for recordings. */
     private fun keepInNote(text: String, link: String) {
-        val reply = _messages.value.last()
+        val reply = _messages.value.last { !it.fromUser && it.text != CALENDAR_CHANGED }
         if (reply.cards.any { it is Card.Added && link in it.text }) return
         val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH))
         val body = "$time${if (text.isEmpty()) "" else ": $text"}\n$link"
@@ -747,21 +836,31 @@ class ChatController(private val context: Context) {
         val heard = synchronized(events) { events.toList().also { events.clear() } }
         val pending = earlier.flatMap { it.cards }.filterIsInstance<Card.Proposal>()
             .filter { it.status == ProposalStatus.PENDING }.map { it.change }
+        _calendar.value = calendarNow()
+        val withCalendar = usesCalendar
+        var kind: Kind? = null
         val final = try {
             gemma.beginTurn(
                 recentChat = earlier.takeLast(4).map { "${if (it.fromUser) "User" else "You"}: ${it.text.take(300)}" },
                 currentInstructions = _instructions.value,
+                withCalendar = withCalendar,
             )
             _kind.value = null
             trying(foreground)
-            Agent(gemma, store, meaning, decider = gemma, room = gemma.which.room).run(
+            Agent(
+                gemma, store, meaning, decider = gemma, room = gemma.which.room,
+                agenda = phoneCalendar.takeIf { withCalendar }, links = db.links.takeIf { withCalendar },
+            ).run(
                 message = text,
                 now = LocalDateTime.now(),
                 events = heard,
                 pending = pending,
                 newId = { UUID.randomUUID().toString() },
                 recording = recording,
-                onKind = { _kind.value = it },
+                onKind = {
+                    _kind.value = it
+                    kind = it
+                },
                 onCard = { card ->
                     edit(reply.id) { it.copy(cards = it.cards + card) }
                     refreshNotes()
@@ -781,6 +880,7 @@ class ChatController(private val context: Context) {
         }
         trying(false)
         edit(reply.id) { it.copy(text = final) }
+        if (withCalendar && kind == Kind.QUESTION) suggestAfterCalendarChanges(reply.id, pending)
     }
 
     /** Handles a plain typed "yes" or "no" to the changes under the latest reply, without the model. */
@@ -844,14 +944,18 @@ class ChatController(private val context: Context) {
                 if (card !is Card.Proposal || card.id != cardId || card.status != ProposalStatus.PENDING) return@map card
                 val status = when {
                     !confirmed -> ProposalStatus.DECLINED
-                    ChangeApplier(store).apply(card.change) -> ProposalStatus.APPLIED
+                    attempt { applier().apply(card) } -> ProposalStatus.APPLIED
                     else -> ProposalStatus.OUTDATED
                 }
                 outcome = status
+                // The user wants the note to stay as it is, so it is not compared with the calendar again.
+                if (status == ProposalStatus.DECLINED && card.reason.isNotEmpty()) (card.change as? Change.ReplaceLine)?.let { c ->
+                    db.links.all().filter { it.line == c.old.text }.forEach { db.links.remove(it.event) }
+                }
                 val result = when (status) {
                     ProposalStatus.APPLIED -> "The user confirmed, and this is now done"
                     ProposalStatus.DECLINED -> "The user cancelled this, so it was not done"
-                    else -> "This was not done because the note had changed"
+                    else -> "This was not done because the note or the calendar had changed"
                 }
                 synchronized(events) { events += "$result: ${card.change.describe()}" }
                 val change = card.change
@@ -860,7 +964,7 @@ class ChatController(private val context: Context) {
                         is Change.ReplaceLine -> change.old.text
                         is Change.DeleteLines -> change.lines.joinToString("\n") { it.text }
                         is Change.DeleteNote -> change.body
-                        is Change.RenameNote, is Change.RewriteInstructions -> ""
+                        is Change.RenameNote, is Change.RewriteInstructions, is Change.EventOnly -> ""
                     },
                 )
                 if (status == ProposalStatus.APPLIED && change is Change.RenameNote) {
@@ -875,12 +979,19 @@ class ChatController(private val context: Context) {
         return outcome
     }
 
+    private fun attempt(step: () -> Boolean): Boolean = try {
+        step()
+    } catch (e: Exception) {
+        Log.e(TAG, "The change was not made", e)
+        false
+    }
+
     fun undo(messageId: Long, cardId: String) {
         scope.launch {
             edit(messageId) { message ->
                 var questions = emptyList<Card>()
                 val cards = message.cards.map { card ->
-                    if (card is Card.Added && card.id == cardId && !card.undone && ChangeApplier(store).undo(card)) {
+                    if (card is Card.Added && card.id == cardId && !card.undone && attempt { applier().undo(card) }) {
                         synchronized(events) { events += "The user took back this addition to note ${card.noteId}: ${card.text.take(200)}" }
                         questions = questions + askAboutRecordings(card.text)
                         card.copy(undone = true)
@@ -897,7 +1008,7 @@ class ChatController(private val context: Context) {
     /** Adds text that was left out because it is saved already. */
     fun addAgain(messageId: Long, cardId: String) = answerCard<Card.Duplicate>(messageId, cardId) { card ->
         if (card.status != ProposalStatus.PENDING) card
-        else card.copy(status = if (store.append(card.noteId, card.text) != null) ProposalStatus.APPLIED else ProposalStatus.OUTDATED)
+        else card.copy(status = if (store.append(card.noteId, EventLine.words(card.text)) != null) ProposalStatus.APPLIED else ProposalStatus.OUTDATED)
     }
 
     /** The user's answer about an older line that is much like new text. Only this can remove the older line. */
@@ -905,7 +1016,7 @@ class ChatController(private val context: Context) {
         when {
             card.status != ProposalStatus.PENDING -> card
             !replace -> card.copy(status = ProposalStatus.DECLINED)
-            ChangeApplier(store).replaceOld(card) -> {
+            applier().replaceOld(card) -> {
                 synchronized(events) { events += "The user replaced \"${card.old.text.take(120)}\" in note ${card.noteId} (${card.noteTitle}) with the new text" }
                 card.copy(status = ProposalStatus.APPLIED)
             }
@@ -1076,6 +1187,9 @@ class ChatController(private val context: Context) {
         const val TAG = "ChatController"
         const val MODEL = "model"
         const val REASONING = "reasoning"
+        const val CALENDAR = "calendar"
+        const val CALENDAR_CHANGED = "Your calendar has changed. Should the notes follow?"
+        const val OFFER_CALENDAR = "offer_calendar"
         const val TRYING = "trying"
         const val VAULT = "vault"
         const val INSTRUCTIONS = "text"
