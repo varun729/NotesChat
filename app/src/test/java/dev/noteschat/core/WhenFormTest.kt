@@ -50,6 +50,14 @@ class WhenFormTest {
         assertNull(fill("on the thirty-first of Feb", "Which day does" to "a date", "day of the month" to "31", "Which month" to "February", "Which year" to "2027").date)
     }
 
+    @Test fun `nothing is made up when the message does not say it`() {
+        assertNull(fill("Kavya's sports day is on the ninth of January", "say a time" to "no", "Which day does" to "a date", "day of the month" to "9", "Which month" to "January", "Which year" to "2027", "hour" to "6").time)
+        assertNull(fill("remind me at 6 to take the clothes in", "say a day" to "no", "hour" to "6", "are the minutes" to "00", "am or pm" to "pm").date)
+        assertNull(fill("remind me at 6 to take the clothes in", "Which day does" to "Sunday", "hour" to "6", "are the minutes" to "00", "am or pm" to "pm").date)
+        assertEquals(LocalTime.of(5, 40), fill("train at twenty to six", "Which day does" to "today", "hour" to "5", "are the minutes" to "40", "am or pm" to "am").time)
+        assertEquals("05:40", DateCheck.clockTime("flight to Pune on 2 January at 5:40 am"))
+    }
+
     @Test fun `for a change, the old day is not the new one`() {
         val old = Entry(1, "Dentist", LocalDateTime.of(2026, 12, 29, 16, 0), LocalDateTime.of(2026, 12, 29, 17, 0))
         val moved = fill("move the Tuesday dentist to Thursday same time", "Which day does" to "Thursday", "hour" to "no time given", change = old)

@@ -258,6 +258,8 @@ object DateCheck {
         return (first..400L).map(today::plusDays).firstOrNull { day -> named.all { it.fits(day) } }
     }
 
+    fun namesWeekday(text: String) = weekdays.values.any { it.containsMatchIn(text) }
+
     /** Whether the time says which half of the day it is in, as "5 pm" and "17:00" do. */
     fun namesHalf(message: String) = half.containsMatchIn(message)
 
@@ -279,7 +281,7 @@ object DateCheck {
     fun namesDay(text: String) = relative.any { it.first.containsMatchIn(text) } || weekdays.values.any { it.containsMatchIn(text) } ||
         dayMonth.containsMatchIn(text) || monthDay.containsMatchIn(text)
 
-    private val clock = Regex("(?i)\\b\\d{1,2}([:.]\\d{2})? ?([ap]\\.?m\\b|baje|o'?clock)|\\b\\d{1,2}:\\d{2}\\b|\\b(at|by) \\d{1,2}\\b(?![.,]?\\d)|\\d ?बजे")
+    private val clock = Regex("(?i)\\b\\d{1,2}([:.]\\d{2})? ?([ap]\\.?m\\b|baje|o'?clock)|\\b\\d{1,2}:\\d{2}\\b|\\b(at|by) \\d{1,2}\\b(?![.,:]?\\d)|\\d ?बजे")
     private val reminding = Regex("(?i)\\b(remind\\w*|yaad|forget|bhool\\w*|bhul\\w*|due|deadline|last date|alarm|alert)\\b|याद|भूल")
 
     fun namesTime(text: String) = clock.containsMatchIn(text)

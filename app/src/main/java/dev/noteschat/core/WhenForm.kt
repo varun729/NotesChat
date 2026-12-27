@@ -35,7 +35,7 @@ class WhenForm(private val asker: Asker) {
         }
         val asked = asker.interview(intro) { ask ->
             val timed = yes(ask, "Does the message say a time of the day, such as an hour?")
-            When(day(ask, now.toLocalDate(), change != null, message), if (timed) time(ask, "start") else null, if (timed && (span.containsMatchIn(message)) time(ask, "end") else null)
+            When(day(ask, now.toLocalDate(), change != null, message), if (timed) time(ask, "start") else null, if (timed && span.containsMatchIn(message)) time(ask, "end") else null)
         }
         return checked(asked, message, now.toLocalDate(), about, change).also { Log.i("WhenForm", "asked: $asked, used: $it") }
     }
