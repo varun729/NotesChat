@@ -8,3 +8,8 @@ out/
 # The signing key. Never publish it.
 *.keystore
 keystore.properties
+
+# A YouTube Music sign-in. It works like a password.
+browser.json
+headers_auth.json
+oauth.json
