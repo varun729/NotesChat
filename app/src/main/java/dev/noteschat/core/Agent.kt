@@ -166,7 +166,7 @@ class Agent(
             nothingDone -> "$answer\n\n$NOTHING_DONE"
             tools.gaveUp -> "$answer\n\nThat was too much for one message, so I stopped before the end. Not saved: ${tools.refused.joinToString("; ") { it.take(200) }}. Please send the rest again from there."
             tools.refused.isNotEmpty() -> "$answer\n\nThis part was not saved: ${tools.refused.joinToString("; ") { it.take(200) }}"
-            tools.noEntry != null -> "$answer\n\n${tools.noEntry}"
+            tools.noEntry.let { it != null && it !in answer } -> "$answer\n\n${tools.noEntry}"
             tools.calendarFailed -> "$answer\n\n$NO_ENTRY"
             stopped != null -> "$answer\n\n$STOPPED$reason"
             else -> answer + doubtful

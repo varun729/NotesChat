@@ -84,6 +84,14 @@ class ReviewTest {
         assertEquals(LocalDateTime.of(2026, 12, 28, 17, 0), event("meeting tomorrow 3 to 5 pm", form("tomorrow", "3", end = "5"))!!.end)
     }
 
+    @Test fun `half and quarter hours are read by the app itself`() {
+        for ((said, time) in listOf("sadhe 5 baje" to "05:30", "shaam ko sadhe 7 baje" to "19:30", "paune 7 baje" to "06:45", "paune 1 baje" to "12:45", "sava 6 baje" to "06:15", "साढ़े 5 बजे" to "05:30",
+            "quarter to 6 pm" to "17:45", "half past 5" to null, "at half past 5 pm" to "17:30", "5 30 pm" to "17:30")) assertEquals(said, time ?: "05:30", DateCheck.clockTime(said))
+        for (said in listOf("sadhe 5 kilo aata", "sadhe paanch baje", "call 98860 12345 pm")) assertNull(said, DateCheck.clockTime(said))
+        assertEquals(LocalDateTime.of(2026, 12, 28, 17, 30), event("kal shaam sadhe 5 baje dentist", form("tomorrow", "5"))!!.start) // The model forgot the half.
+        assertEquals(LocalDateTime.of(2026, 12, 28, 20, 30), event("dinner kal sadhe 8 baje", form("tomorrow", "8"))!!.start)
+    }
+
     @Test fun `a date or a price is not a time`() {
         assertTrue(event("submit the paper by 5 January", form("a date", null, date = "5"))!!.allDay)
         assertTrue(event("renew car insurance by 15 January", form("a date", null, date = "15"))!!.allDay)

@@ -307,9 +307,30 @@ object DateCheck {
     private val joinedBefore = Regex("(?i)\\d(?: ?[ap]\\.?m| ?baje| ?बजे)? ?(?:$JOIN) ?$|\\d $")
     private val joinedAfter = Regex("(?i)^ ?(?:$JOIN) ?\\d")
 
-    /** "Sadhe 5" is 5:30, and "quarter to 6" is 5:45. Those are left to the model. */
+    private val parts = listOf(
+        Regex("(?i)$FROM(?:saa?dhe|साढ़े|साढ़े|साढे) (\\d{1,2})(?= ?(?:baje|बजे|[ap]\\.?m\\b))|\\bhalf past (\\d{1,2})\\b") to 30,
+        Regex("(?i)$FROM(?:savaa?|सवा) (\\d{1,2})(?= ?(?:baje|बजे|[ap]\\.?m\\b))|\\bquarter past (\\d{1,2})\\b") to 15,
+        Regex("(?i)$FROM(?:paune|पौने) (\\d{1,2})(?= ?(?:baje|बजे|[ap]\\.?m\\b))|\\bquarter to (\\d{1,2})\\b") to -15,
+        Regex("(?i)(?<![\\d:.])(\\d{1,2}) ([0-5]\\d)(?= ?[ap]\\.?m\\b)") to 0,
+    )
+
+    /** "Sadhe 5 baje" is 5:30, "quarter to 6" is 5:45, and "5 30 pm" is 5:30 pm. */
+    private fun inDigits(text: String) = parts.fold(text) { all, (words, add) ->
+        words.replace(all) { m ->
+            val hour = m.groupValues.drop(1).first { it.isNotEmpty() }.toInt()
+            when {
+                hour !in 1..12 -> m.value
+                add == 0 -> "$hour:${m.groupValues[2]}"
+                add < 0 -> "${if (hour == 1) 12 else hour - 1}:45"
+                else -> "$hour:$add"
+            }
+        }
+    }
+
+    /** What is left, such as "sadhe paanch", is left to the model. */
     private val fraction = words("saa?dhe|savaa?|paune|quarter|half|साढ़े|साढे|सवा|पौने|past")
 
+    /** In [text] as [inDigits] gives it. */
     private fun clocks(text: String): List<Clock> = clocks.findAll(text).mapNotNull { m ->
         val g = m.groupValues
         val hour = (g[1] + g[4] + g[6]).toInt()
@@ -318,12 +339,13 @@ object DateCheck {
     }.toList()
 
     /** How many times of the day the text names. The two ends of "3 to 5 pm" count as one. */
-    fun times(text: String): Int = clocks(text).let { all ->
+    fun times(message: String): Int = inDigits(message).let { text -> clocks(text) to text }.let { (all, text) ->
         all.size - all.zipWithNext().count { (a, b) -> Regex("(?i)\\s*(?:to|till|until|se|से|[-–])\\s*").matches(text.substring(a.at.last + 1, b.at.first).ifEmpty { "x" }) }
     }
 
     /** The time that the message names, if there is only one and no doubt about it, as HH:MM. */
-    fun clockTime(message: String): String? {
+    fun clockTime(said: String): String? {
+        val message = inDigits(said)
         if (fraction.containsMatchIn(message)) return null
         val one = clocks(message).singleOrNull() ?: return null
         if (joinedBefore.containsMatchIn(message.substring(0, one.at.first)) || joinedAfter.containsMatchIn(message.substring(one.at.last + 1))) return null
@@ -338,7 +360,7 @@ object DateCheck {
     }
 
     /** Numbers that may be an hour: all that are not part of a date. */
-    fun hoursIn(message: String): Set<Int> = Regex("\\d{1,2}").findAll(monthDay.replace(dayMonth.replace(message, " "), " ")).map { it.value.toInt() }.toSet()
+    fun hoursIn(message: String): Set<Int> = Regex("\\d{1,2}").findAll(monthDay.replace(dayMonth.replace(inDigits(message), " "), " ")).map { it.value.toInt() }.toSet()
 
     /**
      * The next moment that fits what was said. "Tonight at 12:30 am" is after midnight, and "at 7" said at ten in the
@@ -364,7 +386,7 @@ object DateCheck {
 
     private val reminding = Regex("(?i)\\b(remind\\w*|yaad|forget|bhool\\w*|bhul\\w*|due|deadline|last date|alarm|alert)\\b|याद|भूल")
 
-    fun namesTime(text: String) = clocks(text).isNotEmpty()
+    fun namesTime(text: String) = clocks(inDigits(text)).isNotEmpty()
 
     /** Whether the user wants to be told at that time, rather than before it. */
     fun asksReminder(message: String) = reminding.containsMatchIn(message)

@@ -11,7 +11,7 @@ T|time||lunch with Anil on Thu at 1 pm|ev~Anil~2026-12-31T13:00
 T|time||train tomorrow 04:30|ev~train~2026-12-26T04:30
 T|two||dentist on Tuesday at 4 pm and haircut on Wednesday at 6 pm|ev~dentist~2026-12-29T16:00 & ev~haircut~2026-12-30T18:00
 T|two||tomorrow plumber at 11 am and electrician at 3 pm|ev~plumber~2026-12-26T11:00 & ev~electrician~2026-12-26T15:00
-T|two||gym every Monday at 7 am, and dentist on Tuesday at 4 pm|ev~dentist~2026-12-29T16:00
+T|two||gym every Monday at 7 am, and dentist on Tuesday at 4 pm|ev~dentist~2026-12-29T16:00 & add~*~gym
 T|change||move the client call from 10 to 3 pm|move~client~2026-12-29T15:00
 T|change||cancel the client call|gone~client
 T|question||when is the passport renewal?|ans~25

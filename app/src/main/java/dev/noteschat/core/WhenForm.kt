@@ -100,7 +100,7 @@ class WhenForm(private val asker: Asker) {
             clock == null -> model
             model == null -> clock
             // "At 6" does not say which half of the day, so that part comes from the model.
-            model.hour % 12 == clock.hour % 12 && model.minute == clock.minute -> if (DateCheck.namesHalf(message)) clock else model
+            model.hour % 12 == clock.hour % 12 -> if (DateCheck.namesHalf(message)) clock else LocalTime.of(model.hour, clock.minute)
             // The model read another number of the message as the hour. The words are then not as clear as they look.
             model.hour % 12 != clock.hour % 12 && DateCheck.hoursIn(message).any { it % 12 == model.hour % 12 } -> model
             else -> clock
