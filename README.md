@@ -86,7 +86,7 @@ Optional, and only with Gemma. The app has no alerts of its own: it writes to An
 - **Events** last an hour unless you say otherwise, with an alert 30 minutes before. **Reminders** alert at their time, or at 9:00 if you gave only a day. A day without a time makes an all-day event, with an alert the day before.
 - The note gets the date and the words "calendar entry created", for example `Dentist Tuesday at 4 (Tue 29 Dec 2026, 4:00 pm, calendar entry created)`. That is written only after the entry exists. Lines go in the note that your instructions name or that fits, or in "Reminders".
 - Adding happens immediately, and one *Undo* takes back both. Moving, cancelling or marking done (✓) is one confirmation for both. If either has changed since, neither is touched. The note is changed first, because it can be put back exactly if the calendar then fails.
-- If the calendar can't be written, the text is still saved in the notes, and the app says that there is no entry.
+- If the calendar can't be written, the text is still saved in the notes, and the app says that there is no entry. If the model stops early, the app makes the entry itself when the message names one clear day, and otherwise saves the message word for word.
 - If you move or delete an entry in a calendar app, Notes Chat offers to update the note the next time you open it, unless another change is still waiting for your answer. If you edit the line in Obsidian, the calendar stays as it is.
 - Repeating events are shown but can't be created or changed here. Anything repeating is saved as a note only. Words such as "weekly sync Monday at 10" can mean either, so they make one entry.
 
@@ -98,6 +98,10 @@ Measured with Gemma and reasoning, on two CPU cores, one run each (`scripts/benc
 |---|---|
 | 33 requests about events and reminders (`calendar.txt`) | 32 |
 | The 54 requests below, with a calendar connected | 50 (51 without) |
+
+## Logs
+
+The app logs what it does: each message, what the model asked for and got, errors, and why Android last ended the app. The newest 100 MB stay in the app's own storage. They are not backed up, and uninstalling the app deletes them. *Logs* in the menu saves a copy as a zip file or deletes them. They contain your messages and parts of your notes and calendar, and the app sends them nowhere.
 
 ## Consolidating notes
 

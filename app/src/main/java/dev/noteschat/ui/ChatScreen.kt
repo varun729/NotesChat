@@ -94,6 +94,8 @@ fun ChatScreen(
     if (showModel) ModelDialog(controller) { showModel = false }
     var showCalendar by rememberSaveable { mutableStateOf(false) }
     if (showCalendar) CalendarDialog(controller) { showCalendar = false }
+    var showLogs by rememberSaveable { mutableStateOf(false) }
+    if (showLogs) LogsDialog(controller) { showLogs = false }
     var showVault by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -160,6 +162,13 @@ fun ChatScreen(
                             onClick = {
                                 menu = false
                                 showModel = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Logs") },
+                            onClick = {
+                                menu = false
+                                showLogs = true
                             },
                         )
                         DropdownMenuItem(

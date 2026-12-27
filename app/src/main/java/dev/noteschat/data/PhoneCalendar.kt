@@ -13,6 +13,7 @@ import android.provider.CalendarContract.Instances
 import android.provider.CalendarContract.Reminders
 import dev.noteschat.core.EditableAgenda
 import dev.noteschat.core.Entry
+import dev.noteschat.core.Log
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -76,7 +77,11 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
     }
 
     override fun add(entry: Entry): Entry? {
-        val calendar = own() ?: return null
+        val calendar = own()
+        if (calendar == null) {
+            Log.w("PhoneCalendar", "There is no calendar to write to. Allowed: $allowed")
+            return null
+        }
         val values = times(entry).apply {
             put(Events.CALENDAR_ID, calendar.id)
             put(Events.TITLE, entry.title)

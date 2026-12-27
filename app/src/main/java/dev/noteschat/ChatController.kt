@@ -3,7 +3,7 @@ package dev.noteschat
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Environment
-import android.util.Log
+import dev.noteschat.core.Log
 import dev.noteschat.core.Agent
 import dev.noteschat.core.Card
 import dev.noteschat.core.Change
@@ -87,7 +87,7 @@ sealed interface CalendarState {
 }
 
 /** Holds the app's state for as long as the process lives. */
-class ChatController(private val context: Context) {
+class ChatController(private val context: Context, private val appLogs: AppLogs = AppLogs(context)) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val db = NotesDb(context)
     private val settings = context.getSharedPreferences("notes", Context.MODE_PRIVATE)
@@ -381,6 +381,7 @@ class ChatController(private val context: Context) {
                 trying(foreground)
                 engine = GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value, calendar = usesCalendar)
                 trying(false)
+                Log.i(TAG, "Loaded ${_which.value}, calendar $usesCalendar")
                 ModelState.Ready
             } catch (e: Throwable) { // Includes a missing native library.
                 Log.e(TAG, "Model did not load", e)
@@ -457,6 +458,37 @@ class ChatController(private val context: Context) {
     private val usesCalendar get() = _calendar.value is CalendarState.Ready && _which.value == LocalModel.GEMMA
 
     /** The user may have made or removed the calendar, or changed the permission, in another app. */
+    private val _logs = MutableStateFlow("")
+
+    /** One line about the logs, for the user. */
+    val logs: StateFlow<String> = _logs.asStateFlow()
+
+    fun checkLogs() {
+        scope.launch { _logs.value = "Now: ${sizeOfLogs()}." }
+    }
+
+    private fun sizeOfLogs() = "%.1f MB".format(appLogs.size / 1_000_000.0)
+
+    fun saveLogs(uri: android.net.Uri) {
+        scope.launch {
+            _logs.value = "Saving…"
+            _logs.value = try {
+                checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use(appLogs::save)
+                "Saved a copy."
+            } catch (e: Exception) {
+                Log.e(TAG, "The logs were not saved", e)
+                "The copy was not saved: ${e.message}"
+            }
+        }
+    }
+
+    fun deleteLogs() {
+        scope.launch {
+            appLogs.delete()
+            _logs.value = "Deleted."
+        }
+    }
+
     fun checkCalendar() {
         scope.launch { _calendar.value = calendarNow() }
     }
@@ -838,6 +870,7 @@ class ChatController(private val context: Context) {
             .filter { it.status == ProposalStatus.PENDING }.map { it.change }
         _calendar.value = calendarNow()
         val withCalendar = usesCalendar
+        Log.i(TAG, "Reply ${reply.id} starts: ${gemma.which}, reasoning ${_reasoning.value}, calendar ${_calendar.value}, vault ${vaultOpen.value}, ${pending.size} waiting")
         var kind: Kind? = null
         val final = try {
             gemma.beginTurn(
@@ -879,6 +912,7 @@ class ChatController(private val context: Context) {
             "Something went wrong: ${e.message}"
         }
         trying(false)
+        Log.i(TAG, "Reply ${reply.id} ends, ${_speed.value}: $final")
         edit(reply.id) { it.copy(text = final) }
         if (withCalendar && kind == Kind.QUESTION) suggestAfterCalendarChanges(reply.id, pending)
     }

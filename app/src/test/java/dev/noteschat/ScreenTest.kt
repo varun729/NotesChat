@@ -202,6 +202,15 @@ class ScreenTest {
         assertEquals(moved.start, phone.get(entry.id)!!.start)
     }
 
+    @Test fun `logs can be saved and deleted`() {
+        val controller = ChatController(context)
+        compose.setContent { AppTheme { dev.noteschat.ui.LogsDialog(controller) {} } }
+        waitFor("Now:")
+        shot("22-logs")
+        compose.onNodeWithText("Delete logs").performScrollTo().performClick()
+        waitFor("Deleted.")
+    }
+
     @Test fun `another model can be chosen, and Gemma comes back`() {
         val controller = ChatController(context).also { it.onForeground() }
         compose.setContent { NotesChatUi(controller) }

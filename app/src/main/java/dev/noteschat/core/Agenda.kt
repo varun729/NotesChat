@@ -216,9 +216,10 @@ object DateCheck {
 
     fun mayBeEvening(message: String) = !early.containsMatchIn(message)
 
-    /** What is wrong with [date], for the model, or null. */
-    fun problem(date: LocalDate, message: String, today: LocalDate): String? {
-        class Named(val at: IntRange, val shown: String, val fits: (LocalDate) -> Boolean)
+    private class Named(val at: IntRange, val shown: String, val fits: (LocalDate) -> Boolean)
+
+    /** The words for the one day that the message names. Empty if there is none, or if it could be another day. */
+    private fun named(message: String, today: LocalDate): List<Named> {
         var rest = message
         val named = mutableListOf<Named>()
         fun take(words: Regex, name: (MatchResult) -> Named) {
@@ -228,7 +229,7 @@ object DateCheck {
         for ((words, days) in relative) take(words) { m ->
             Named(m.range, "\"${m.value}\", which is ${today.plusDays(days)}") { it == today.plusDays(days) }
         }
-        if (offset.containsMatchIn(rest)) return null
+        if (offset.containsMatchIn(rest)) return emptyList()
         for ((day, words) in weekdays) take(words) { m -> Named(m.range, "\"${m.value}\"") { it.dayOfWeek == day } }
         fun onDay(m: MatchResult, day: String, month: String): Named {
             val name = Month.entries.first { it.name.startsWith(month.take(3).uppercase()) }
@@ -240,10 +241,32 @@ object DateCheck {
         // "Tuesday, 29 December" names one day twice, so both have to fit. Two different days can't be told apart.
         val one = named.size == 1 || named.size == 2 &&
             message.substring(named[0].at.last + 1, named[1].at.first).matches(Regex("(?i)[\\s,(]*(?:the |on |ko )?"))
-        if (!one || (0L..400L).none { days -> named.all { it.fits(today.plusDays(days)) } }) return null
-        return named.firstOrNull { !it.fits(date) }
-            ?.let { "$date is a ${date.dayOfWeek.name.lowercase().replaceFirstChar(Char::uppercase)}, but the user said ${it.shown}. Work the date out again. If it is right, call the tool again with the same date" }
+        return named.takeIf { one && (0L..400L).any { days -> named.all { it.fits(today.plusDays(days)) } } }.orEmpty()
     }
+
+    /** What is wrong with [date], for the model, or null. */
+    fun problem(date: LocalDate, message: String, today: LocalDate): String? =
+        named(message, today).firstOrNull { !it.fits(date) }
+            ?.let { "$date is a ${date.dayOfWeek.name.lowercase().replaceFirstChar(Char::uppercase)}, but the user said ${it.shown}. Work the date out again. If it is right, call the tool again with the same date" }
+
+    /** The day that the message names, if there is no doubt about it. */
+    fun day(message: String, today: LocalDate): LocalDate? {
+        if (year.containsMatchIn(message)) return null
+        val named = named(message, today).ifEmpty { return null }
+        return (0L..400L).map(today::plusDays).firstOrNull { day -> named.all { it.fits(day) } }
+    }
+
+    /** The time that the message names, if it names one only, as HH:MM. */
+    fun clockTime(message: String): String? {
+        val at = clock.findAll(message).toList().singleOrNull()?.range?.first ?: return null
+        val (hour, minute, half) = clockParts.find(message, at)?.destructured ?: return null
+        val evening = half.isEmpty() && hour.toInt() in 6..11 && late.containsMatchIn(message)
+        return parseTime("$hour:${minute.ifEmpty { "00" }}" + if (half.isNotEmpty()) " ${half.take(1)}m" else if (evening) " pm" else "")?.toString()
+    }
+
+    private val year = Regex("\\b20\\d\\d\\b")
+    private val clockParts = Regex("(?i)(\\d{1,2})(?:[:.](\\d{2}))?(?: ?([ap]\\.?m)\\b)?")
+    private val late = words("evening|night|tonight|shaa?m|raat|शाम|रात")
 
     /** Whether the text names a day at all. */
     fun namesDay(text: String) = relative.any { it.first.containsMatchIn(text) } || weekdays.values.any { it.containsMatchIn(text) } ||

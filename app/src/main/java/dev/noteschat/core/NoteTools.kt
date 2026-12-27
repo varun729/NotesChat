@@ -37,8 +37,8 @@ object ToolSpecs {
     /** Added to [all] while a calendar is connected. */
     val calendar: List<String> = listOf(
         spec("save_event", "Save something that happens or is due on a certain day, or a reminder. Puts a line in a note and an entry in the calendar. Happens immediately.",
-            """"text":{"type":"string","description":"The line for the note, in the user's words"},"title":{"type":"string","description":"For the calendar, 1 to 6 words"},"date":{"type":"string","description":"YYYY-MM-DD"},"time":{"type":"string","description":"HH:MM in 24 hours. Leave out if the user gave none"},"end_time":{"type":"string"},"place":{"type":"string"},"remind":{"type":"boolean","description":"true if the user wants to be reminded to do something"},"note":{"type":"string","description":"Title of the note it belongs in, if one fits or an instruction names one"}""",
-            "text", "title", "date"),
+            """"text":{"type":"string","description":"The line for the note, in the user's words"},"title":{"type":"string","description":"For the calendar, 1 to 6 words"},"date":{"type":"string","description":"YYYY-MM-DD"},"time":{"type":"string","description":"HH:MM in 24 hours. Leave out if the user gave none"},"end_time":{"type":"string"},"place":{"type":"string"},"remind":{"type":"boolean","description":"true if the user wants to be reminded to do something"},"note":{"type":"string","description":"Title of the note that the user's instructions name for this, or that fits best. If none does: Reminders"}""",
+            "text", "title", "date", "note"),
         spec("find_events", "List the calendar between two dates.", """"from":{"type":"string","description":"YYYY-MM-DD"},"to":{"type":"string"}""", "from", "to"),
         spec("change_event", "Ask the user to approve a new time or title for an event, or marking it done. Also changes its line in the note.",
             """$E,"date":{"type":"string"},"time":{"type":"string"},"title":{"type":"string"},"text":{"type":"string","description":"The whole new line for the note, if its words change"},"done":{"type":"boolean"}""", "event_id"),
@@ -107,7 +107,13 @@ class NoteTools(
     private var askedForEvent = false
     private var askedAboutPast = false
     private var askedForWords = false
-    private var askedForNote = false
+
+    /** What the model wanted to put in the calendar when a tool refused. */
+    private var refusedEvent: Map<String, Any?> = emptyMap()
+
+    /** The model stopped before there was a calendar entry, though the message seems to ask for one. */
+    var notScheduled = false
+        private set
     private val madeNow = mutableSetOf<Long>()
     private val doubtedDates = mutableSetOf<LocalDate>()
     private val proposedEvents = mutableSetOf<List<EntryChange>>()
@@ -120,10 +126,37 @@ class NoteTools(
     private fun textToSave(name: String, args: Map<String, Any?>): String? =
         if (name in SAVING && args.int("note_id")?.toLong() != WithInstructions.ID) args["text"]?.toString()?.replace(MESSAGE_TOKEN, userMessage)?.oneLine()?.takeIf { it.isNotEmpty() } else null
 
+    /** Makes the calendar entry without the model, only if the message leaves no doubt about the day. */
+    private fun scheduleAsIs(): Boolean {
+        val names = DateCheck.namesDay(userMessage)
+        val time = DateCheck.clockTime(userMessage)
+        val day = DateCheck.day(userMessage, today) ?: today.takeIf { !names && time != null }
+        val request = userMessage.oneLine()
+        val event = when {
+            day == null || DateCheck.namesTime(userMessage) && time == null -> return false
+            refusedEvent.isNotEmpty() -> refusedEvent
+            !DateCheck.asksReminder(userMessage) -> return false // "kal 5 baje" can also be yesterday.
+            else -> request.replace(asking, "").ifBlank { request }.let { mapOf("text" to it, "title" to it, "remind" to true) }
+        }
+        return try {
+            makeEvent(event + ("date" to "$day") + if (time != null) mapOf("time" to time) else emptyMap())
+            _refused.clear()
+            wrote = true
+            true
+        } catch (e: ToolInputException) {
+            Log.w(TAG, "The app could not make the entry either: ${e.message}")
+            false
+        }
+    }
+
     /** Saves the message as it is, when the model could not. No other rule may stand in the way of that. */
     fun saveAsIs() {
-        // With a day in it, the user expects an entry, so the reply says that there is none.
-        if (agenda != null && (DateCheck.namesDay(userMessage) || DateCheck.asksReminder(userMessage))) calendarFailed = true
+        Log.w(TAG, "The app saves the message itself. Refused before: $refusedEvent $_refused")
+        if (agenda != null && (DateCheck.namesDay(userMessage) || DateCheck.asksReminder(userMessage))) {
+            if (scheduleAsIs()) return
+            // The user expects an entry, so the reply says that there is none.
+            notScheduled = true
+        }
         create(userMessage.oneLine().split(" ").take(5).joinToString(" "), MESSAGE_TOKEN)
         failedToWrite = false
         _refused.clear()
@@ -173,6 +206,7 @@ class NoteTools(
         failed(name, args, e.message)
     } catch (e: RuntimeException) {
         if (agenda == null) throw e
+        Log.e(TAG, "$name failed", e)
         failed(name, args, "The calendar can't be reached right now") // It is another app, which can fail in its own ways.
     }
 
@@ -184,7 +218,14 @@ class NoteTools(
 
     // Calendar
 
-    private fun saveEvent(args: Map<String, Any?>): Map<String, Any?> {
+    /** The model often leaves details out when it repeats a refused call, so the first ones still count. */
+    private fun saveEvent(given: Map<String, Any?>): Map<String, Any?> {
+        val args = refusedEvent + given
+        refusedEvent = args
+        return makeEvent(args).also { refusedEvent = emptyMap() }
+    }
+
+    private fun makeEvent(args: Map<String, Any?>): Map<String, Any?> {
         val calendar = agenda ?: fail("There is no calendar")
         if (DateCheck.repeats(userMessage)) fail("Repeating events are not possible yet. Save it with create_note or append_to_note, and tell the user that it is only in the notes")
         val title = args.text("title").oneLine().take(80)
@@ -195,7 +236,8 @@ class NoteTools(
         val remind = args["remind"]?.toString().equals("true", ignoreCase = true) && DateCheck.asksReminder(userMessage)
         val date = date(args) ?: fail("date is missing")
         // At one in the afternoon, "at 6" is this evening.
-        val given = time(args, "time")?.let { if (date == today && it.hour in 1..11 && it <= now.toLocalTime() && DateCheck.mayBeEvening(userMessage)) it.plusHours(12) else it }
+        val clock = time(args, "time") ?: if (remind) time(mapOf("time" to DateCheck.clockTime(userMessage)), "time") else null
+        val given = clock?.let { if (date == today && it.hour in 1..11 && it <= now.toLocalTime() && DateCheck.mayBeEvening(userMessage)) it.plusHours(12) else it }
         // A reminder needs a time to alert at. The card shows which one it got.
         val nextHour = now.truncatedTo(java.time.temporal.ChronoUnit.HOURS).plusHours(1)
         val start = when {
@@ -222,13 +264,6 @@ class NoteTools(
             remind -> 0
             else -> java.time.Duration.between(now, start).toMinutes().coerceIn(0, 30).toInt()
         }
-        val rules = notes.get(WithInstructions.ID)?.body.orEmpty()
-        val named = NoteSearch.namedIn(notes.all(), rules).map { it.title }
-        val noteTitle = args.text("note", allowBlank = true)
-        if (named.isNotEmpty() && !askedForNote && (noteTitle.isBlank() || noteTitle.trim().equals(REMINDERS, ignoreCase = true)) && REMINDERS !in named) {
-            askedForNote = true
-            fail("The user's instructions say where things go: \"$rules\". If one of them fits this, call save_event again with note set to that title (${named.joinToString()}). If none fits, call it again with note \"$REMINDERS\"")
-        }
         val found = try {
             calendar.between(start, start.plusMinutes(1))
         } catch (_: RuntimeException) {
@@ -247,7 +282,8 @@ class NoteTools(
         // The entry is there, but the user has said something new about it, which goes in the note.
         val entry = same ?: if (series) null else try {
             calendar.add(Entry(0, title, start, end, time == null, args.text("place", allowBlank = true).oneLine(), reminder = remind, alertMinutes = alert))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "The calendar refused the entry", e)
             null
         }
         if (entry == null && !series) calendarFailed = true
@@ -560,6 +596,8 @@ class NoteTools(
         const val MESSAGE_TOKEN = "\$MESSAGE"
         const val REMINDERS = "Reminders"
         private val SAVING = setOf("create_note", "append_to_note", "save_event")
+        private const val TAG = "NoteTools"
+        private val asking = Regex("(?i)^(please )?remind me (to |about |that |of )?")
         val READING = setOf("search_notes", "read_note", "find_events")
         private val ending = Regex("(?i)\\b(stop|do not|don'?t|no longer|not any ?more|never|band karo?|mat)\\b")
     }

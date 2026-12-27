@@ -1,7 +1,6 @@
 package dev.noteschat.llm
 
 import android.os.SystemClock
-import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -19,6 +18,7 @@ import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
 import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.google.ai.edge.litertlm.tool
+import dev.noteschat.core.Log
 import dev.noteschat.core.ChatModel
 import dev.noteschat.core.Decider
 import dev.noteschat.core.Decision

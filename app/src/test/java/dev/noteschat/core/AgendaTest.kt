@@ -274,9 +274,45 @@ class AgendaTest {
         for (model in listOf(Broken(null), Broken(asNote), ScriptedModel(asNote, ModelReply("Sorry.", emptyList())))) {
             notes.map.clear()
             val answer = turn(message, model)
-            assertEquals(message, notes.all().single().body)
-            assertTrue(answer, Agent.NO_ENTRY in answer)
+            // The message leaves no doubt, so the app makes the entry itself.
+            assertEquals("at 6 to call Ravi (Fri 25 Dec 2026, 6:00 pm, calendar entry created)", notes.all().single().body)
+            assertEquals(LocalDateTime.of(2026, 12, 25, 18, 0), agenda.map.values.single().start)
+            agenda.map.clear()
+            assertEquals(model is Broken, Agent.STOPPED in answer)
         }
+        // Here it does not know the day.
+        val unclear = "remind me to call Ravi before Tuesday or Friday"
+        notes.map.clear()
+        val answer = turn(unclear, Broken(null))
+        assertEquals(unclear, notes.all().single().body)
+        assertTrue(answer, Agent.NOT_SCHEDULED in answer && "no memory" in answer)
+        assertTrue(agenda.map.isEmpty())
+    }
+
+    @Test fun `the message from the phone works without any help from the model`() {
+        val message = "remind me to start reviewing papers for ISCA on 28 December at 5 pm"
+        turn(message, Broken(null))
+        val entry = agenda.map.values.single()
+        assertEquals(LocalDateTime.of(2026, 12, 28, 17, 0), entry.start)
+        assertEquals(0, entry.alertMinutes)
+        assertEquals("start reviewing papers for ISCA on 28 December at 5 pm (Mon 28 Dec 2026, 5:00 pm, calendar entry created)", notes.all().single().body)
+        assertEquals(entry, (cards.single() as Card.Added).entry)
+    }
+
+    @Test fun `a repeated call keeps the details of the refused one`() {
+        val tools = tools("remind me on 28 December at 5 pm to review", Kind.SAVE)
+        assertNotNull(tools.run("save_event", mapOf("text" to "review", "title" to "Review", "date" to "2026-12-29", "remind" to true, "note" to "Work"))["error"])
+        assertNull(tools.run("save_event", mapOf("text" to "review", "title" to "Review", "date" to "2026-12-28"))["error"])
+        val entry = agenda.map.values.single()
+        assertEquals(LocalDateTime.of(2026, 12, 28, 17, 0) to true, entry.start to entry.reminder)
+        assertEquals("Work", notes.all().single().title)
+    }
+
+    @Test fun `only one clear day and time is read without the model`() {
+        for ((message, day) in listOf("on 28 December" to "2026-12-28", "kal" to "2026-12-26", "Tuesday 29 December" to "2026-12-29", "on Friday" to "2026-12-25",
+            "Tuesday or Friday" to null, "two days before Friday" to null, "5 January 2028" to null, "no day" to null)) assertEquals(message, day, DateCheck.day(message, today)?.toString())
+        for ((message, time) in listOf("at 5 pm" to "17:00", "at 5" to "05:00", "shaam 7 baje" to "19:00", "subah 8 baje" to "08:00", "at 5.30 pm" to "17:30", "14:30" to "14:30",
+            "5 pm to 7 pm" to null, "at the bank" to null)) assertEquals(message, time, DateCheck.clockTime(message))
     }
 
     @Test fun `a long message keeps all its text below the event`() {
@@ -448,17 +484,6 @@ class AgendaTest {
         assertTrue(answer, "This part was not saved: Dentist Tuesday at 4" in answer)
         val right = call("save_event", "text" to "Dentist Tuesday at 4", "title" to "Dentist", "date" to "2026-12-29", "time" to "16:00")
         assertEquals("Saved.", turn("Dentist Tuesday at 4", Steps(wrong, right, { ModelReply("Saved.", emptyList()) })))
-    }
-
-    @Test fun `the note that an instruction names is not forgotten`() {
-        notes.seed("Todo tasks", "book the gas cylinder")
-        val ruled = WithInstructions(notes, object : InstructionStore { override var text = "All tasks go in the note Todo tasks" })
-        val tools = NoteTools(ruled, "call the electrician tomorrow", today, emptyList(), { "c" }, kind = Kind.SAVE, agenda = agenda, links = links, now = now) { cards += it }
-        val call = mapOf("text" to "call the electrician", "title" to "Call electrician", "date" to "2026-12-26")
-        assertTrue("Todo tasks" in "${tools.run("save_event", call)["error"]}")
-        assertNull(tools.run("save_event", call + ("note" to "Todo tasks"))["error"])
-        assertEquals("Todo tasks", (cards.single() as Card.Added).noteTitle)
-        assertTrue(tools.refused.isEmpty())
     }
 
     @Test fun `a tool call that came out as text is not shown`() {

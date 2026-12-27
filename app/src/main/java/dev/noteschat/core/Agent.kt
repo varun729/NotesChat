@@ -42,6 +42,7 @@ class Agent(
         val context = Prompt.user(message, now, events, all, notes.get(WithInstructions.ID)?.body.orEmpty(), alike, room)
         val kind = Decision.kind(decider.decide(context), message)
         onKind(kind)
+        Log.i(TAG, "message, kind $kind, calendar ${agenda != null}: $message")
         var added = 0
         var proposals = 0
         val duplicates = mutableListOf<Card.Duplicate>()
@@ -60,7 +61,11 @@ class Agent(
             while (reply.calls.isNotEmpty() && rounds++ < MAX_ROUNDS) {
                 onText("")
                 val calls = reply.calls
-                reply = model.sendToolResults(calls.map { ToolResult(it.name, tools.run(it.name, it.args)) }, onText)
+                reply = model.sendToolResults(calls.map { 
+                    val result = tools.run(it.name, it.args)
+                    Log.i(TAG, "tool ${it.name} ${it.args} -> $result")
+                    ToolResult(it.name, result)
+                 }, onText)
                 // Bolt sometimes stops without a word after reading a note.
                 val onlyRead = calls.all { it.name in NoteTools.READING }
                 if (onlyRead && reply.calls.isEmpty() && reply.text.isBlank()) reply = model.sendUser(READ_ON, onText)
@@ -84,9 +89,11 @@ class Agent(
             if (kind !in ACTING && added == 0 && proposals == 0 && reply.text.isBlank()) reply = handle(ANSWER)
             return reply
         }
+        var stopped: String? = null
         val reply = try {
             turn()
         } catch (e: Exception) {
+            if (e !is CancellationException) Log.e(TAG, "The model failed in the middle of a message", e)
             // What the tools did stands, and the cards show it. Otherwise the text must not be lost.
             when {
                 e is CancellationException -> throw e
@@ -94,6 +101,7 @@ class Agent(
                 kind == Kind.SAVE && !tools.wrote -> tools.saveAsIs()
                 else -> throw e
             }
+            stopped = e.message?.lineSequence()?.first()?.take(160) ?: e.javaClass.simpleName
             ModelReply("", emptyList())
         }
         val nothingDone = added == 0 && proposals == 0 && (tools.failedToWrite || didNothing(reply))
@@ -111,10 +119,13 @@ class Agent(
             }
         }
         // The model sometimes says "saved" after a tool refused, so the truth is added here.
+        val reason = stopped?.let { " Reason: $it" }.orEmpty()
         return when {
+            tools.notScheduled -> "$answer\n\n$NOT_SCHEDULED$reason"
             nothingDone -> "$answer\n\n$NOTHING_DONE"
             tools.refused.isNotEmpty() -> "$answer\n\nThis part was not saved: ${tools.refused.joinToString("; ") { it.take(200) }}"
             tools.calendarFailed -> "$answer\n\n$NO_ENTRY"
+            stopped != null -> "$answer\n\n$STOPPED$reason"
             else -> answer
         }
     }
@@ -185,7 +196,10 @@ class Agent(
         private const val READ_ON = "Now go on with the user's message, using what the tool returned."
         const val MAX_ROUNDS = 8
         private const val MAX_EVENTS = 10
-        const val NO_ENTRY = "The calendar entry could not be made, so this is only in your notes."
+        private const val TAG = "Agent"
+        const val NO_ENTRY = "The calendar did not take the entry, so this is only in your notes."
+        const val NOT_SCHEDULED = "The model stopped before it made a calendar entry, so your message is only in your notes, word for word."
+        const val STOPPED = "The model stopped early, so please check this."
         const val NOTHING_DONE = "Nothing was saved or changed."
     }
 }

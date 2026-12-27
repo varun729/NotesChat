@@ -40,3 +40,5 @@ T|other||move the team review to 3 pm|chat
 T|other||cancel tomorrow's piano class|chat
 T|other||from now on put all school things in the note Kavya school|rule~school
 T|other||good evening|chat
+T|with rules|All todo tasks go in the note Shopping list;Reminders go in the note Car|remind me to start reviewing papers for ISCA on 28 December at 5 pm|ev~ISCA~2026-12-28T17:00~remind~Car
+T|with rules|Put every task in the note Home repairs|call the electrician tomorrow|ev~electrician~2026-12-26T00:00~allday~Home repairs
