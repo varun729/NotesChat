@@ -130,7 +130,7 @@ class PhoneCalendarTest {
         // As version 0.11 left them.
         app.getDatabasePath("notes.db").parentFile!!.mkdirs()
         android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(app.getDatabasePath("notes.db"), null).use { db ->
-            db.execSQL("CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, updated INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL)")
             db.execSQL("INSERT INTO notes VALUES (3, 'Dentist', 'Dr Rao', 5)")
             db.version = 2
         }

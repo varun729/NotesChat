@@ -170,6 +170,37 @@ class ScreenTest {
         assertNull(phone.get(bank.id))
     }
 
+    @Test fun `a change in the calendar app is suggested once when the app opens`() {
+        val provider = org.robolectric.Robolectric.buildContentProvider(FakeCalendarProvider::class.java).create("com.android.calendar").get()
+        provider.calendar(5, "Notes Chat", "me@example.com", "com.google")
+        org.robolectric.Shadows.shadowOf(context as android.app.Application).grantPermissions(*dev.noteschat.data.PhoneCalendar.PERMISSIONS.toTypedArray())
+        context.getSharedPreferences("notes", Context.MODE_PRIVATE).edit().putBoolean("calendar", true).commit()
+        val phone = dev.noteschat.data.PhoneCalendar(context)
+        val at = java.time.LocalDate.now().plusDays(3).atTime(16, 0)
+        val entry = phone.add(dev.noteschat.core.Entry(0, "Dentist", at, at.plusHours(1), alertMinutes = 30))!!
+        val line = dev.noteschat.core.EventLine.of("Dentist", entry)
+        val note = notes().create("Dentist", line)
+        NotesDb(context).links.put(dev.noteschat.core.EventLink(entry.id, note.id, line, "Dentist", at))
+        val moved = entry.copy(start = at.plusDays(1), end = at.plusDays(1).plusHours(1))
+        assertTrue(phone.change(entry, moved))
+        val controller = ChatController(context)
+        compose.setContent { AppTheme {
+            val messages by controller.messages.collectAsState()
+            Messages(messages, false, controller, {}, Modifier.fillMaxSize())
+        } }
+        controller.onForeground()
+        waitFor("Your calendar has changed")
+        waitFor("The calendar has another time for this")
+        shot("21-moved")
+        controller.onForeground()
+        Thread.sleep(1500)
+        assertEquals(1, controller.messages.value.size)
+        val card = controller.messages.value.single()
+        controller.confirm(card.id, card.cards.single().id)
+        compose.waitUntil(10_000) { notes().get(note.id)!!.body == dev.noteschat.core.EventLine.of("Dentist", moved) }
+        assertEquals(moved.start, phone.get(entry.id)!!.start)
+    }
+
     @Test fun `another model can be chosen, and Gemma comes back`() {
         val controller = ChatController(context).also { it.onForeground() }
         compose.setContent { NotesChatUi(controller) }

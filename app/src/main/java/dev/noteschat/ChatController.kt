@@ -483,6 +483,7 @@ class ChatController(private val context: Context) {
     /** The same when the app comes to the front, as a message of its own. */
     private suspend fun tellCalendarChanges() {
         if (!usesCalendar) return
+        historyLoaded.join() // Or a suggestion that is already waiting would come twice.
         engineLock.withLock {
             val pending = _messages.value.flatMap { it.cards }.filterIsInstance<Card.Proposal>()
                 .filter { it.status == ProposalStatus.PENDING }.map { it.change }
