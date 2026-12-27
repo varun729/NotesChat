@@ -17,13 +17,14 @@ class ReplyService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         running = this
+        last = startId
         try {
             startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
         } catch (e: RuntimeException) {
             Log.w(TAG, "Android does not let the app go on in the background", e)
             stopSelf()
         }
-        if (!wanted) stopSelf() // The answer came first.
+        if (!wanted) stopSelfResult(startId) // The answer came first.
         return START_NOT_STICKY
     }
 
@@ -45,6 +46,8 @@ class ReplyService : Service() {
             .setContentTitle("Notes Chat is working on your message").setContentIntent(open).setOngoing(true).build()
     }
 
+    @Volatile private var last = 0
+
     companion object {
         private const val TAG = "ReplyService"
         private const val CHANNEL = "replies"
@@ -63,7 +66,8 @@ class ReplyService : Service() {
         /** Never stops it before it has shown its notification, because Android would end the app for that. */
         fun stop() {
             wanted = false
-            running?.stopSelf()
+            // Not if another start is on its way, because Android would end the app for that, too.
+            running?.let { it.stopSelfResult(it.last) }
         }
     }
 }

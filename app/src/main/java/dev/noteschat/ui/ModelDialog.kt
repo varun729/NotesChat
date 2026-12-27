@@ -23,6 +23,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.noteschat.ChatController
@@ -76,7 +78,7 @@ internal fun ModelDialog(controller: ChatController, onClose: () -> Unit) {
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Switch(checked = reasoning, onCheckedChange = controller::useReasoning)
+                    Switch(checked = reasoning, onCheckedChange = controller::useReasoning, modifier = Modifier.semantics { contentDescription = "Reasoning" })
                 }
                 if (which == LocalModel.GEMMA) {
                     val precise by controller.precise.collectAsState()
@@ -90,7 +92,7 @@ internal fun ModelDialog(controller: ChatController, onClose: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        Switch(checked = precise, enabled = !busy, onCheckedChange = {
+                        Switch(checked = precise, modifier = Modifier.semantics { contentDescription = "Exact numbers" }, enabled = !busy, onCheckedChange = {
                             controller.usePrecise(it)
                             onClose()
                         })

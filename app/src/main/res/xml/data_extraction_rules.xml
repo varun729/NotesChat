@@ -10,7 +10,9 @@
     </cloud-backup>
     <device-transfer>
         <include domain="database" path="notes.db" />
+        <include domain="database" path="notes.db-wal" />
         <include domain="sharedpref" path="instructions.xml" />
         <include domain="file" path="recordings/" />
+        <include domain="file" path="unsent/" />
     </device-transfer>
 </data-extraction-rules>

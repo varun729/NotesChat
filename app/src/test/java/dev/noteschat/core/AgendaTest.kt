@@ -104,9 +104,11 @@ class AgendaTest {
     }
 
     @Test fun `the past and repeating events stay in the notes`() {
-        assertTrue("has passed" in "${save("lunch was at 12 today", "text" to "Lunch", "title" to "Lunch", "date" to "2026-12-25", "time" to "12:00")["error"]}")
-        assertTrue("Repeating" in "${save("piano every Saturday at 11", "text" to "Piano", "title" to "Piano", "date" to "2026-12-26", "time" to "11:00")["error"]}")
+        save("lunch was at 12 today", "text" to "Lunch", "title" to "Lunch", "date" to "2026-12-25", "time" to "12:00")
+        save("piano every Saturday at 11", "text" to "Piano", "title" to "Piano", "date" to "2026-12-26", "time" to "11:00")
         assertTrue(agenda.map.isEmpty())
+        assertEquals(2, cards.filterIsInstance<Card.Added>().size)
+        assertTrue(cards.all { it is Card.Added && it.entry == null })
     }
 
     @Test fun `the same event is not added twice`() {

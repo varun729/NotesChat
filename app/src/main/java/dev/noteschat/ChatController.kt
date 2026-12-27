@@ -46,6 +46,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,7 +94,8 @@ sealed interface CalendarState {
 
 /** Holds the app's state for as long as the process lives. */
 class ChatController(private val context: Context, private val appLogs: AppLogs = AppLogs(context)) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** One failed task must not end the app. The user sees that nothing happened, and the log says why. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.e(TAG, "A task failed", e) })
     private val db = NotesDb(context)
     private val settings = context.getSharedPreferences("notes", Context.MODE_PRIVATE)
     private val instructionFile = context.getSharedPreferences("instructions", Context.MODE_PRIVATE)
@@ -131,6 +133,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     /** The model that answers. */
     val which: StateFlow<LocalModel> = _which.asStateFlow()
     private val modelFile get() = modelFiles.getValue(_which.value)
+    private var gaveUpPrecise = false
     private val _precise = MutableStateFlow(savedPrecise())
 
     /** Whether Gemma calculates with 32-bit numbers, which keeps digits right in longer chats. */
@@ -190,7 +193,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     private val _speed = MutableStateFlow<String?>(null)
     val speed: StateFlow<String?> = _speed.asStateFlow()
 
-    private val recorder = Recorder()
+    private val recorder = Recorder(context)
     @Volatile private var discardSpeech = false
     private val _voice = MutableStateFlow<VoiceState>(VoiceState.Idle)
     val voice: StateFlow<VoiceState> = _voice.asStateFlow()
@@ -209,7 +212,16 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
 
     /** A recording that goes with the next message. It is a file, so it outlives the app being closed. */
     val recording: StateFlow<File?> = _recording.asStateFlow()
-    val player = Player()
+    val player = Player(context)
+    private val _draft = MutableStateFlow(settings.getString(DRAFT, "").orEmpty())
+
+    /** The text in the input box. It stays when the user goes to another screen or the app is closed. */
+    val draft: StateFlow<String> = _draft.asStateFlow()
+
+    fun write(text: String) {
+        _draft.value = text
+        settings.edit().putString(DRAFT, text).apply()
+    }
 
     val hasLowMemory: Boolean = ActivityManager.MemoryInfo().let { info ->
         (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
@@ -217,14 +229,34 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     }
 
     /** New messages wait for this. Otherwise one could be stored first, and then appear twice. */
-    private val historyLoaded = scope.launch { synchronized(_messages) { _messages.value = db.messages(300) } }
+    private val historyLoaded = scope.launch {
+        synchronized(_messages) {
+            _messages.value = db.messages(300)
+            _messages.value.lastOrNull()?.let(::finishInterrupted)
+        }
+    }
+
+    /** Android can end the app in the middle of a reply. Without a word about it, the user would think that the message was handled. */
+    private fun finishInterrupted(last: ChatMessage) {
+        val started = !last.fromUser && (last.text.isEmpty() || last.text == READING)
+        if (!last.fromUser && !started) return
+        val asked = _messages.value.lastOrNull { it.fromUser }?.text.orEmpty()
+        val said = "The app was closed before this was finished. " + when {
+            last.cards.isNotEmpty() -> "What it had done by then is shown here."
+            _draft.value.isNotEmpty() || asked.isEmpty() || asked == ONLY_SOUND -> "Please send the message again."
+            else -> "Your message is in the input box again, so that you can send it once more.".also { write(asked) }
+        }
+        if (started) edit(last.id) { it.copy(text = said) } else add(db.insertMessage(false, said))
+    }
 
     init {
         if (settings.getBoolean(TRYING, false)) {
             settings.edit().remove(TRYING).putString(MODEL, LocalModel.GEMMA.name).commit()
             _modelNotice.value = "The app closed while ${LocalModel.BOLT.title} was working, so it is back to ${LocalModel.GEMMA.title}."
         }
+        if (gaveUpPrecise && _modelNotice.value == null) _modelNotice.value = NOT_PRECISE
         scope.launch { countLeft() }
+        scope.launch { fileRecording() }
         checkCalendar()
         // Version 0.9 kept old texts here. Undoing now works from the vault's trash.
         File(context.filesDir, "undo").deleteRecursively()
@@ -253,6 +285,13 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             tellCalendarChanges()
         }
         scope.launch { refreshNotes() } // The vault may have been edited in Obsidian.
+        loadMissing()
+    }
+
+    /** Nothing is loaded in the background, where nobody would free the memory again. */
+    @Synchronized
+    private fun loadMissing() {
+        if (!foreground) return
         if (engine == null && modelJob?.isActive != true) modelJob = scope.launch { prepareModel() }
         if (meaning == null && meaningJob?.isActive != true) meaningJob = scope.launch { prepareMeaning() }
     }
@@ -275,13 +314,17 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     fun release() {
         scope.launch {
             engineLock.withLock {
-                val current = engine
-                if (foreground || current == null) return@withLock
-                engine = null
-                _model.value = ModelState.Checking
-                current.close()
-                val similar = meaning
-                meaning = null
+                // Decided together with onForeground, so that a user who comes back finds either the model or a new load of it.
+                val (current, similar) = synchronized(this@ChatController) {
+                    if (foreground) return@withLock
+                    (engine to meaning).also {
+                        if (it.first != null) _model.value = ModelState.Checking
+                        if (it.second != null) _meaningState.value = ModelState.Checking
+                        engine = null
+                        meaning = null
+                    }
+                }
+                current?.close()
                 similar?.close()
             }
         }
@@ -308,6 +351,13 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         modelJob = scope.launch {
             modelFile.cancel()
             _model.value = ModelState.Missing()
+        }
+        if (_meaningState.value is ModelState.Downloading) {
+            meaningJob?.cancel()
+            meaningJob = scope.launch {
+                meaningFile.cancel()
+                _meaningState.value = ModelState.Missing()
+            }
         }
     }
 
@@ -385,6 +435,13 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             }
             delay(1000)
         }
+        synchronized(this) {
+            if (!foreground) { // The download has finished in the background. It is loaded when the user comes back.
+                modelJob = null
+                _model.value = ModelState.Checking
+                return
+            }
+        }
         engineLock.withLock {
             if (engine != null) return
             _model.value = ModelState.Loading
@@ -410,11 +467,14 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         try {
             settings.edit().putBoolean(TRYING_PRECISE, foreground).commit()
             return load(true).also { Log.i(TAG, "Gemma calculates with 32-bit numbers") }
-        } catch (e: Exception) {
+        } catch (e: Throwable) { // Also a lack of memory.
             Log.e(TAG, "32-bit numbers do not work", e)
-            settings.edit().putBoolean(PRECISE, false).commit()
-            _precise.value = false
-            return load(false)
+            // If this fails as well, the numbers were not the reason, and the setting stays.
+            return load(false).also {
+                settings.edit().putBoolean(PRECISE, false).commit()
+                _precise.value = false
+                _modelNotice.value = NOT_PRECISE
+            }
         } finally {
             settings.edit().remove(TRYING_PRECISE).commit()
         }
@@ -423,8 +483,10 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     private fun savedPrecise(): Boolean {
         // The app ended while it tried, most likely for lack of memory.
         if (settings.getBoolean(TRYING_PRECISE, false)) {
-            Log.w(TAG, "The app ended while it used 32-bit numbers, so it goes back to 16")
-            settings.edit().remove(TRYING_PRECISE).putBoolean(PRECISE, false).commit()
+            settings.edit().remove(TRYING_PRECISE).commit()
+            gaveUpPrecise = appLogs.mayHaveRunOutOfMemory()
+            Log.w(TAG, "The app ended while it used 32-bit numbers. Because of them: $gaveUpPrecise")
+            if (gaveUpPrecise) settings.edit().putBoolean(PRECISE, false).commit()
         }
         return settings.getBoolean(PRECISE, true)
     }
@@ -445,7 +507,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             } finally {
                 _busy.value = false
             }
-            onForeground()
+            loadMissing()
         }
     }
 
@@ -481,7 +543,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             } finally {
                 _busy.value = false
             }
-            onForeground()
+            loadMissing()
         }
     }
 
@@ -605,6 +667,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         }
         if (engine == null || !_busy.compareAndSet(false, true)) return
         discardSpeech = false
+        ReplyService.start(context)
         player.stop()
         _voiceProblem.value = null
         val mayKeep = _recording.value == null // One message carries one recording.
@@ -637,6 +700,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 Log.e(TAG, "Speech failed", e)
                 _voiceProblem.value = "The speech could not be written down: ${e.message}"
             } finally {
+                ReplyService.stop()
                 _voice.value = VoiceState.Idle
                 _busy.value = false
             }
@@ -709,25 +773,43 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     private fun send(input: String, sound: File?) {
         val text = input.trim()
         if ((text.isEmpty() && sound == null) || !checkVault() || !_busy.compareAndSet(false, true)) return
+        stopRequested = false
+        _voiceProblem.value = null
+        ReplyService.start(context)
         player.stop()
         scope.launch {
+            var link: String? = null
             try {
                 historyLoaded.join()
                 val earlier = _messages.value
-                add(db.insertMessage(true, text.ifEmpty { "(voice recording)" }))
+                try {
+                    add(db.insertMessage(true, text.ifEmpty { ONLY_SOUND }))
+                } catch (e: Exception) { // Such as full storage. The text is still in the input box.
+                    Log.e(TAG, "The message was not stored", e)
+                    _voiceProblem.value = "The message could not be stored: ${e.message}"
+                    return@launch
+                }
+                if (_draft.value.trim() == text) write("")
                 // A recording that is waiting does not belong to a typed "yes" or "no", so it stays.
                 if (text.isNotEmpty() && answerConfirmation(text, earlier)) return@launch
                 if (sound == null && Consolidation.isAskedFor(text)) return@launch planConsolidation()
-                val link = sound?.let { recordings.save(it) }
-                if (sound != null) _recording.value = null
+                if (sound != null) {
+                    link = recordings.save(sound)
+                    // Until a note has the link, only this knows about the file.
+                    settings.edit().putString(UNFILED, link).commit()
+                    _recording.value = null
+                }
                 if (text.isNotEmpty()) answer(text, earlier, link) else add(db.insertMessage(false, "The recording is saved."))
-                if (link != null) keepInNote(text, link)
+                link?.let { keepInNote(text, it) }
+                settings.edit().remove(UNFILED).commit()
             } catch (e: IOException) {
                 Log.e(TAG, "The recording was not saved", e)
-                add(db.insertMessage(false, "The recording could not be saved: ${e.message}"))
+                add(db.insertMessage(false, if (link == null) "The recording could not be saved: ${e.message}"
+                    else "The recording is stored, but no note has a link to it: ${e.message}. The app will try again when it starts the next time."))
             } catch (e: Exception) {
                 Log.e(TAG, "Message failed", e)
             } finally {
+                ReplyService.stop()
                 _busy.value = false
             }
         }
@@ -752,6 +834,19 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             it.copy(text = if (text.isEmpty()) said else "$said\n\nThe recording is in \"$VOICE_NOTES\".", cards = it.cards + card)
         }
         refreshNotes()
+    }
+
+    /** A recording that was stored just before the app ended gets its link now. */
+    private suspend fun fileRecording() {
+        val link = settings.getString(UNFILED, null) ?: return
+        historyLoaded.join()
+        try {
+            if (unused(Recordings.names(link)).isNotEmpty()) addToVoiceNotes(link)
+            settings.edit().remove(UNFILED).commit()
+            refreshNotes()
+        } catch (e: IOException) {
+            Log.w(TAG, "The recording still has no note", e)
+        }
     }
 
     private fun voiceNotes() = store.all().firstOrNull { it.title.equals(VOICE_NOTES, ignoreCase = true) }
@@ -805,7 +900,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     fun consolidate() = send("Consolidate all my notes", null)
 
     private suspend fun planConsolidation() = engineLock.withLock {
-        val reply = db.insertMessage(false, "Reading your notes\u2026")
+        val reply = db.insertMessage(false, READING)
         add(reply)
         fun say(text: String, save: Boolean = true) = edit(reply.id, save) { it.copy(text = text) }
         val gemma = engine
@@ -814,7 +909,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         if (similar == null) {
             return@withLock say("This needs the small model that compares notes by meaning. Tap \"Spot similar notes\" in the menu to download it, then ask again. Nothing was changed.")
         }
-        stopRequested = false
+        if (stopRequested) return@withLock say("Stopped. Nothing was changed.")
         try {
             val inApp = if (_vault.value == null) emptyList() else db.all()
             val inVault = store.all()
@@ -928,6 +1023,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             edit(reply.id) { it.copy(text = "The model isn't loaded yet. Please try again in a moment.") }
             return@withLock
         }
+        if (stopRequested) return@withLock edit(reply.id) { it.copy(text = "Stopped. Nothing was saved or changed.") }
         val mine = _messages.value.last { it.fromUser }.id
         val from = try {
             tasks.startOf(mine, store.all(), _instructions.value)
@@ -946,7 +1042,6 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         val withCalendar = usesCalendar
         Log.i(TAG, "Reply ${reply.id} starts: ${gemma.which}, reasoning ${_reasoning.value}, calendar ${_calendar.value}, vault ${vaultOpen.value}, ${pending.size} waiting, ${if (isNew) "new task" else "same task"}")
         var kind: Kind? = null
-        ReplyService.start(context)
         if (gemma.which == LocalModel.GEMMA && _precise.value) settings.edit().putBoolean(TRYING_PRECISE, foreground).commit()
         val final = try {
             gemma.beginTurn(
@@ -991,12 +1086,24 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             gemma.reset()
             "Something went wrong: ${e.message}"
         }
-        ReplyService.stop()
         trying(false)
         settings.edit().remove(TRYING_PRECISE).commit()
         Log.i(TAG, "Reply ${reply.id} ends, ${_speed.value}: $final")
         edit(reply.id) { it.copy(text = final) }
         if (withCalendar && kind == Kind.QUESTION) suggestAfterCalendarChanges(reply.id, pending)
+        if (gemma.conversations >= MOST_CONVERSATIONS) scope.launch { renew(gemma) }
+    }
+
+    /** Loads the model anew to get back the memory that its runtime does not free by itself. */
+    private suspend fun renew(old: GemmaEngine) {
+        engineLock.withLock {
+            if (engine !== old) return
+            Log.i(TAG, "The model is loaded anew after ${old.conversations} conversations")
+            engine = null
+            _model.value = ModelState.Checking
+            old.close()
+        }
+        loadMissing()
     }
 
     private suspend fun alarmIn(text: String, earlier: List<ChatMessage>, gemma: GemmaEngine): AlarmAnswer? {
@@ -1012,15 +1119,21 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         scope.launch { decideAlarm(messageId, cardId, set) }
     }
 
-    private fun decideAlarm(messageId: Long, cardId: String, set: Boolean) = edit(messageId) { message ->
-        message.copy(cards = message.cards.map { card ->
-            if (card !is Card.Alarm || card.id != cardId || card.status != ProposalStatus.PENDING) card
-            else card.copy(status = when {
+    private fun decideAlarm(messageId: Long, cardId: String, set: Boolean) {
+        var send: Card.Alarm? = null
+        fun change(new: (Card.Alarm) -> ProposalStatus) = edit(messageId) { message ->
+            message.copy(cards = message.cards.map { if (it is Card.Alarm && it.id == cardId) it.copy(status = new(it)) else it })
+        }
+        // Stored before it is sent. Otherwise the same card could set a second alarm if the app ended in between.
+        change { card ->
+            when {
+                card.status != ProposalStatus.PENDING -> card.status
                 !set -> ProposalStatus.DECLINED
-                AlarmForm.stillRight(card, LocalDateTime.now()) && sendToClock(card) -> ProposalStatus.APPLIED
-                else -> ProposalStatus.OUTDATED
-            })
-        })
+                !AlarmForm.stillRight(card, LocalDateTime.now()) -> ProposalStatus.OUTDATED
+                else -> ProposalStatus.APPLIED.also { send = card }
+            }
+        }
+        send?.let { if (!sendToClock(it)) change { ProposalStatus.OUTDATED } }
     }
 
     private fun sendToClock(card: Card.Alarm): Boolean = openClock(
@@ -1372,6 +1485,14 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val NAMES = "names"
         const val OFFER_MEANING = "offerMeaning"
         const val KEEP = "keep_recording"
+        const val DRAFT = "draft"
+        const val UNFILED = "unfiled_recording"
+        const val READING = "Reading your notes\u2026"
+        const val ONLY_SOUND = "(voice recording)"
+        const val NOT_PRECISE = "\"Exact numbers\" is off now, because the app ran out of memory or could not use it. Gemma may get digits wrong in long chats. You can turn it on again under Model."
+
+        /** Each conversation leaves about 45 MB behind, so after this many the model is loaded anew. */
+        const val MOST_CONVERSATIONS = 40
         const val VOICE_NOTES = "Voice notes"
     }
 }

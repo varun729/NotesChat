@@ -40,7 +40,7 @@ class ConsolidationTest {
         file("Dentist.md", "Friday 4 pm\nBring reports\n")
         file("Tooth.md", "Ask about fees\nBring reports\n\n![[Voice 2026-12-26 101500.wav]]\n")
         assertNotNull(Consolidation.apply(plan("Dentist", "Tooth"), notes))
-        assertEquals(mapOf("Dentist.md" to "Friday 4 pm\nBring reports\n\n## Tooth\n\nAsk about fees\n\n![[Voice 2026-12-26 101500.wav]]\n"), files())
+        assertEquals(mapOf("Dentist.md" to "Friday 4 pm\nBring reports\n\n## Tooth\n\nAsk about fees\nBring reports\n\n![[Voice 2026-12-26 101500.wav]]\n"), files())
         assertEquals("Ask about fees\nBring reports\n\n![[Voice 2026-12-26 101500.wav]]\n", File(root, ".trash/Tooth.md").readText())
     }
 

@@ -45,8 +45,11 @@ class DecisionTest {
         for (reply in listOf("I have saved it.", "save", "Maine ise add kar diya hai.", "delete_lines{lines:[3],note_id:1}")) {
             val (model, answer) = turn("save", ModelReply(reply, emptyList()), ModelReply(reply, emptyList()))
             assertEquals(2, model.prompts.size)
-            assertFalse(answer, answer.startsWith(reply))
-            assertTrue(answer, Agent.NOTHING_DONE in answer)
+            assertEquals("Saved.", answer) // The app has saved it by itself.
+            assertEquals(1, plain.all().size)
+            plain.map.clear()
+            val (_, question) = turn("question", ModelReply(reply, emptyList()), ModelReply(reply, emptyList()))
+            assertFalse(question, question.startsWith("I have saved"))
         }
     }
 

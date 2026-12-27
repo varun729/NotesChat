@@ -412,11 +412,12 @@ class ScreenTest {
         val sent = mutableListOf<String>()
         var voice by mutableStateOf<VoiceState>(VoiceState.Listening(12))
         var transcript by mutableStateOf<String?>(null)
+        var text by mutableStateOf("")
         var recording by mutableStateOf<File?>(null)
         compose.setContent {
             AppTheme {
                 Surface {
-                    InputBar(true, voice != VoiceState.Idle, voice, transcript, null, { transcript = null }, { sent += it }, {}, {}, {}, {}, true, {}, recording, Player(), { recording = null })
+                    InputBar(text, { text = it }, true, voice != VoiceState.Idle, voice, transcript, null, { transcript = null }, { sent += it; text = "" }, {}, {}, {}, {}, true, {}, recording, Player(context), { recording = null })
                 }
             }
         }
@@ -489,7 +490,7 @@ class ScreenTest {
         var cancelled = 0
         compose.setContent {
             AppTheme {
-                InputBar(true, voice != VoiceState.Idle, voice, null, null, {}, {}, {}, {}, {}, { cancelled++ }, true, {}, file, Player(), { removed++ })
+                InputBar("", {}, true, voice != VoiceState.Idle, voice, null, null, {}, {}, {}, {}, {}, { cancelled++ }, true, {}, file, Player(context), { removed++ })
             }
         }
         compose.onNodeWithContentDescription("Remove recording").performClick()
@@ -556,6 +557,74 @@ class ScreenTest {
         }
         waitFor("Recording  0:05")
         shot("9-note")
+    }
+
+    @Test fun `the text in the input box stays until the message is stored`() {
+        val controller = ChatController(context)
+        controller.write("half a thought")
+        assertEquals("half a thought", ChatController(context).draft.value) // After a restart.
+        vault.deleteRecursively()
+        controller.send("half a thought")
+        assertEquals("half a thought", controller.draft.value)
+        File(vault, ".obsidian").mkdirs()
+        controller.send("half a thought")
+        compose.waitUntil(10_000) { controller.messages.value.size == 2 && !controller.busy.value }
+        assertEquals("", controller.draft.value)
+    }
+
+    @Test fun `a message that was cut off is offered again`() {
+        val db = NotesDb(context)
+        db.insertMessage(true, "dentist tomorrow at 5")
+        db.insertMessage(false, "")
+        val controller = ChatController(context)
+        compose.waitUntil(10_000) { controller.messages.value.size == 2 }
+        assertTrue("closed before this was finished" in controller.messages.value.last().text)
+        assertEquals("dentist tomorrow at 5", controller.draft.value)
+        db.insertMessage(true, "and a haircut")
+        val again = ChatController(context)
+        compose.waitUntil(10_000) { again.messages.value.size == 4 }
+        assertTrue("Please send the message again" in again.messages.value.last().text)
+        assertEquals("dentist tomorrow at 5", again.draft.value)
+        val third = ChatController(context)
+        compose.waitUntil(10_000) { third.messages.value.isNotEmpty() }
+        assertEquals(4, third.messages.value.size)
+    }
+
+    @Test fun `a card that can't be read does not close the app`() {
+        val db = NotesDb(context)
+        val id = db.insertMessage(false, "Hello").id
+        val good = dev.noteschat.data.CardJson.encode(listOf(Card.Duplicate("d", 1, "N", "x"))).trim('[', ']')
+        db.writableDatabase.execSQL("UPDATE messages SET cards = ? WHERE id = ?", arrayOf<Any>("[{\"type\":\"hologram\",\"id\":\"x\"},$good]", id))
+        val broken = db.insertMessage(false, "Second").id
+        db.writableDatabase.execSQL("UPDATE messages SET cards = 'nonsense' WHERE id = ?", arrayOf<Any>(broken))
+        val controller = ChatController(context)
+        compose.waitUntil(10_000) { controller.messages.value.size == 2 }
+        assertTrue(controller.messages.value.all { "can't be shown" in it.text })
+        assertEquals("d", controller.messages.value.first().cards.single().id)
+    }
+
+    @Test fun `a recording that no note knew when the app ended goes to the voice notes`() {
+        val sound = sound(3, recordings)
+        val settings = context.getSharedPreferences("notes", Context.MODE_PRIVATE)
+        settings.edit().putString("unfiled_recording", "![[${sound.name}]]").commit()
+        val controller = ChatController(context)
+        compose.waitUntil(10_000) { controller.notes.value.any { it.title == "Voice notes" } }
+        assertTrue(sound.name in notes().all().single().body)
+        compose.waitUntil(10_000) { !settings.contains("unfiled_recording") }
+    }
+
+    @Test fun `exact numbers are given up only when memory may be the reason`() {
+        val settings = context.getSharedPreferences("notes", Context.MODE_PRIVATE)
+        val manager = org.robolectric.Shadows.shadowOf(context.getSystemService(android.app.ActivityManager::class.java))
+        fun after(reason: Int): ChatController {
+            settings.edit().putBoolean("trying_precise", true).putBoolean("precise", true).commit()
+            manager.addApplicationExitInfo(context.packageName, 1, reason, 0)
+            return ChatController(context)
+        }
+        assertEquals(true, after(android.app.ApplicationExitInfo.REASON_USER_REQUESTED).precise.value)
+        val lost = after(android.app.ApplicationExitInfo.REASON_LOW_MEMORY)
+        assertEquals(false, lost.precise.value)
+        assertTrue("Exact numbers" in lost.modelNotice.value.orEmpty())
     }
 
     @Test fun `a rewritten set of rules shows what may be missing, and waits`() {

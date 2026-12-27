@@ -6,6 +6,7 @@ import dev.noteschat.core.Consolidation
 import dev.noteschat.core.Entry
 import dev.noteschat.core.EntryChange
 import dev.noteschat.core.LineRef
+import dev.noteschat.core.Log
 import dev.noteschat.core.PlannedGroup
 import dev.noteschat.core.ProposalStatus
 import org.json.JSONArray
@@ -23,7 +24,26 @@ data class ChatMessage(
 object CardJson {
     fun encode(cards: List<Card>): String = JSONArray().apply { cards.forEach { put(encode(it)) } }.toString()
 
-    fun decode(json: String): List<Card> = JSONArray(json).let { a -> (0 until a.length()).map { card(a.getJSONObject(it)) } }
+    fun decode(json: String): List<Card> = decodeAll(json).first
+
+    /** The cards that can be read, and how many can't. */
+    fun decodeAll(json: String): Pair<List<Card>, Int> {
+        val all = try {
+            JSONArray(json).let { a -> (0 until a.length()).map(a::getJSONObject) }
+        } catch (e: org.json.JSONException) {
+            Log.e("CardJson", "Cards can't be read", e)
+            return emptyList<Card>() to 1
+        }
+        val cards = all.mapNotNull {
+            try {
+                card(it)
+            } catch (e: Exception) { // Such as a kind of card that this version does not know.
+                Log.e("CardJson", "A card can't be read", e)
+                null
+            }
+        }
+        return cards to all.size - cards.size
+    }
 
     private fun encode(card: Card): JSONObject = when (card) {
         is Card.Added -> JSONObject().put("type", "added").put("id", card.id).put("note", card.noteId)

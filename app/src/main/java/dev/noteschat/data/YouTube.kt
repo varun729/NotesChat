@@ -22,8 +22,10 @@ class YouTube(private val get: (url: String, token: String) -> Pair<Int, String>
         val json = try { JSONObject(body) } catch (_: JSONException) { throw Problem("YouTube sent an answer that the app does not understand (code $code).") }
         if (code != 200) throw Problem(explain(code, json))
         val items = json.optJSONArray("items")
-        val found = (0 until (items?.length() ?: 0)).map { items!!.getJSONObject(it) }.map {
-            Playlist(it.getString("id"), it.getJSONObject("snippet").getString("title"), it.optJSONObject("contentDetails")?.optInt("itemCount") ?: 0, it.optJSONObject("status")?.optString("privacyStatus").orEmpty())
+        // A list that comes without its name is left out.
+        val found = (0 until (items?.length() ?: 0)).mapNotNull { items!!.optJSONObject(it) }.mapNotNull {
+            val title = it.optJSONObject("snippet")?.optString("title").orEmpty().ifEmpty { return@mapNotNull null }
+            Playlist(it.optString("id"), title, it.optJSONObject("contentDetails")?.optInt("itemCount") ?: 0, it.optJSONObject("status")?.optString("privacyStatus").orEmpty())
         }
         return found to maxOf(found.size, json.optJSONObject("pageInfo")?.optInt("totalResults") ?: 0)
     }

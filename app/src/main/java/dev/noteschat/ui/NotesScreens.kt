@@ -51,7 +51,7 @@ fun NotesScreen(notes: List<Note>, export: () -> String, onOpen: (Long) -> Unit,
     val scope = rememberCoroutineScope()
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
         if (uri != null) scope.launch {
-            val saved = withContext(Dispatchers.IO) { write(context, uri, export()) }
+            val saved = withContext(Dispatchers.IO) { write(context, uri, export) }
             Toast.makeText(context, if (saved) "Notes exported" else "The file could not be written", Toast.LENGTH_LONG).show()
         }
     }
@@ -126,8 +126,12 @@ internal fun BackButton(onBack: () -> Unit) {
 private fun edited(note: Note): String = "Updated " +
     DateUtils.getRelativeTimeSpanString(note.updatedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
 
-private fun write(context: Context, uri: Uri, text: String): Boolean = try {
-    context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } != null
+private fun write(context: Context, uri: Uri, export: () -> String): Boolean = try {
+    val text = export()
+    // "wt" also removes the rest of a longer file that was there before.
+    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } != null
 } catch (_: IOException) {
+    false
+} catch (_: RuntimeException) { // Other apps that store files can fail in their own ways.
     false
 }

@@ -235,11 +235,11 @@ Earlier, on the first step alone, with thinking off and no tools:
 | Nemotron 3.5 Bolt E4B | 68 of 76 | 19 of 23, 7 wrong |
 | Nemotron-4-Mini-Hindi-4B, for which there is no LiteRT-LM file | 18 of 76 | 2 of 23, 4 wrong |
 
-The model is unloaded after five minutes in the background. The time taken by the last reply is in the chat screen's menu, and runtime statistics are in logcat under `GemmaEngine`.
+The model is unloaded when Android needs its memory, or when you come back after more than five minutes in another app, because Android pauses the app in the background. The time taken by the last reply is in the chat screen's menu, and runtime statistics are in logcat under `GemmaEngine`.
 
 ## Privacy
 
-Internet access is used only for the model downloads, and for YouTube if you connect it. If you connect a calendar that is in a Google account, Google gets the title, time and place of each entry through Android's own syncing, and nothing else from your notes. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off. **Export** in the notes list shares the text of all notes, without the recordings. Uninstalling the app deletes the instructions, the chat, the models and any notes still in the app, but nothing in the vault.
+Internet access is used only for the model downloads, and for YouTube if you connect it. If you connect a calendar that is in a Google account, Google gets the title, time and place of each entry through Android's own syncing, and nothing else from your notes. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off. If you move to a new phone with a direct transfer, Android may copy those notes, the chat, the instructions and the recordings to it. **Export** in the notes list shares the text of all notes, without the recordings. Uninstalling the app deletes the instructions, the chat, the models and any notes still in the app, but nothing in the vault.
 
 ## License
 

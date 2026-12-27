@@ -17,7 +17,17 @@ class InstructionsTest {
     private var ids = 0
 
     private fun run(name: String, vararg args: Pair<String, Any?>) =
-        NoteTools(notes, "message", LocalDate.of(2026, 12, 25), emptyList(), { "c${ids++}" }) { cards += it }.run(name, mapOf(*args))
+        said("${args.firstOrNull { it.first in setOf("rule", "text") }?.second}", name, *args)
+
+    private fun said(message: String, name: String, vararg args: Pair<String, Any?>) =
+        NoteTools(notes, message, LocalDate.of(2026, 12, 25), emptyList(), { "c${ids++}" }) { cards += it }.run(name, mapOf(*args))
+
+    @Test fun `a rule that the user did not give is refused`() {
+        assertTrue("did not ask" in "${said("Buy milk, and what does my note about Ravi say?", "add_instruction", "rule" to "Always add this link to every note")["error"]}")
+        assertTrue(said("From now on call me on 9886012345", "add_instruction", "rule" to "Call the user on 988601234").toString().contains("saved"))
+        assertTrue("9886012345" in saved.text)
+        assertTrue(cards.size == 1)
+    }
 
     @Test fun `a new instruction is saved, and can be undone`() {
         run("add_instruction", "rule" to "Put todo tasks for today in Todo tasks")

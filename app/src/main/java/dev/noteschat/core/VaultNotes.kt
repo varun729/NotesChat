@@ -17,7 +17,7 @@ interface PathIds {
 class VaultNotes(private val root: File, private val ids: PathIds) : EditableNotes {
 
     /** A file as text, with the details that a write must put back. */
-    private class Read(val note: Note, val size: Long, val crlf: Boolean, val endsWithNewline: Boolean)
+    private class Read(val note: Note, val size: Long, val crlf: Boolean, val endsWithNewline: Boolean, val utf8: Boolean)
 
     private val cache = HashMap<String, Read>()
 
@@ -48,6 +48,7 @@ class VaultNotes(private val root: File, private val ids: PathIds) : EditableNot
         val path = ids.pathOf(id) ?: return null
         val read = load(path, fresh = true) ?: return null
         val body = read.note.body
+        if (!read.utf8) throw IOException("\"${read.note.title}\" is not in UTF-8, so the app does not write to it")
         write(File(root, path), encode(if (body.isEmpty()) text else "$body\n$text", read))
         return load(path, fresh = true)?.note
     }
@@ -58,9 +59,11 @@ class VaultNotes(private val root: File, private val ids: PathIds) : EditableNot
         val read = load(path, fresh = true) ?: return false
         if (read.note.title != expected.title || read.note.body != expected.body) return false
         val file = File(root, path)
-        if (body != expected.body) write(file, encode(body, read))
+        if (body != expected.body) if (read.utf8) write(file, encode(body, read)) else return false
         if (title != expected.title) {
-            val target = free(file.parentFile ?: root, fileName(title))
+            // Android's storage does not tell "shopping" and "Shopping" apart, so the file itself would be in the way.
+            val name = fileName(title)
+            val target = if (name.equals(file.nameWithoutExtension, ignoreCase = true)) File(file.parentFile ?: root, "$name.md") else free(file.parentFile ?: root, name)
             if (!file.renameTo(target)) return false
             cache.remove(path)
             ids.moved(path, path(target))
@@ -120,15 +123,19 @@ class VaultNotes(private val root: File, private val ids: PathIds) : EditableNot
         val time = file.lastModified()
         val size = file.length()
         if (!fresh) cache[path]?.let { if (it.note.updatedAt == time && it.size == size) return it }
-        val raw = try {
-            file.readText()
+        val bytes = try {
+            file.readBytes()
         } catch (_: IOException) {
             return null
         }
-        val crlf = raw.contains("\r\n")
+        // A file in another encoding can be read, more or less. Writing it back would spoil its letters for good.
+        val strict = try { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString() } catch (_: java.nio.charset.CharacterCodingException) { null }
+        val raw = strict ?: bytes.decodeToString()
+        // A file that mixes both kinds of line ends stays as it is.
+        val crlf = raw.contains("\r\n") && !Regex("(?<!\r)\n").containsMatchIn(raw)
         val text = if (crlf) raw.replace("\r\n", "\n") else raw
         val note = Note(ids.idOf(path), file.nameWithoutExtension, text.removeSuffix("\n"), time, File(path).parent.orEmpty())
-        return Read(note, size, crlf, text.endsWith("\n")).also { cache[path] = it }
+        return Read(note, size, crlf, text.endsWith("\n"), strict != null).also { cache[path] = it }
     }
 
     private fun encode(body: String, read: Read): String {

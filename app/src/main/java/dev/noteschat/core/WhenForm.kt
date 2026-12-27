@@ -17,10 +17,15 @@ interface Asker {
 }
 
 /** What a message says about time. Null is what it does not say. */
-data class When(val date: LocalDate?, val time: LocalTime?, val end: LocalTime?)
+data class When(
+    val date: LocalDate?, val time: LocalTime?, val end: LocalTime?,
+    /** The model named a weekday that is not in the message. Then no day may be guessed. */
+    val unsure: Boolean = false,
+)
 
 /** Asks for the day and time piece by piece, with options to pick from, instead of a whole date that a small model gets wrong. */
 class WhenForm(private val asker: Asker) {
+    private var made = false
 
     /** With [about], only that part of the message counts. With [change], it is about moving that entry. */
     suspend fun fill(message: String, now: LocalDateTime, about: String? = null, change: Entry? = null): When {
@@ -34,8 +39,9 @@ class WhenForm(private val asker: Asker) {
             append("Answer every question with one of its options and nothing else.\n\n")
         }
         val asked = asker.interview(intro) { ask ->
+            made = false
             val timed = yes(ask, "Does the message say a time of the day, such as an hour?")
-            When(day(ask, now.toLocalDate(), change != null, message), if (timed) time(ask, "start") else null, if (timed && span.containsMatchIn(message)) time(ask, "end") else null)
+            When(day(ask, now.toLocalDate(), change != null, message), if (timed) time(ask, "start") else null, if (timed && span.containsMatchIn(message)) time(ask, "end") else null, made)
         }
         return checked(asked, message, now.toLocalDate(), about, change).also { Log.i("WhenForm", "asked: $asked, used: $it") }
     }
@@ -55,7 +61,7 @@ class WhenForm(private val asker: Asker) {
             }
             null, none -> null
             // On a Sunday, "on Sunday" is not today. A weekday that the user has not written is made up.
-            else -> (1L..7L).map(today::plusDays).first { it.dayOfWeek == DayOfWeek.entries[names.indexOf(day)] }.takeIf { DateCheck.namesWeekday(message) }
+            else -> (1L..7L).map(today::plusDays).first { it.dayOfWeek == DayOfWeek.entries[names.indexOf(day)] }.takeIf { DateCheck.namesWeekday(message) }.also { made = it == null }
         }
     }
 
@@ -80,23 +86,33 @@ class WhenForm(private val asker: Asker) {
 
     /** Where the user's own words leave no doubt, they decide. */
     private fun checked(asked: When, message: String, today: LocalDate, about: String?, change: Entry?): When {
-        if (about != null) return asked
+        if (about != null) {
+            // One day in the message, as in "tomorrow dentist at 4 and haircut at 6", holds for all its events.
+            val day = DateCheck.day(about, today) ?: DateCheck.day(message, today)
+            val time = DateCheck.clockTime(about)?.let(LocalTime::parse)?.takeIf { asked.time != null && it.hour % 12 != asked.time.hour % 12 && Numbers.unknown(about, listOf(message)).isEmpty() }
+            return When(day ?: asked.date, time ?: asked.time, asked.end, asked.unsure && day == null)
+        }
         val day = DateCheck.day(message, today)?.takeUnless { change != null && it == change.start.toLocalDate() }
-        val clock = DateCheck.clockTime(message)?.let(LocalTime::parse)
+        // "Move the 10 am call to 3": the old time is not the new one.
+        val clock = DateCheck.clockTime(message)?.let(LocalTime::parse)?.takeUnless { change != null && it == change.start.toLocalTime() }
+        val model = asked.time
         val time = when {
-            clock == null -> asked.time
+            clock == null -> model
+            model == null -> clock
             // "At 6" does not say which half of the day, so that part comes from the model.
-            !DateCheck.namesHalf(message) && asked.time != null && asked.time.hour % 12 == clock.hour % 12 && asked.time.minute == clock.minute -> asked.time
+            model.hour % 12 == clock.hour % 12 && model.minute == clock.minute -> if (DateCheck.namesHalf(message)) clock else model
+            // The model read another number of the message as the hour. The words are then not as clear as they look.
+            model.hour % 12 != clock.hour % 12 && DateCheck.hoursIn(message).any { it % 12 == model.hour % 12 } -> model
             else -> clock
         }
-        return When(day ?: asked.date, time, asked.end)
+        return When(day ?: asked.date, time, asked.end, asked.unsure && day == null)
     }
 
     private companion object {
         val MINUTES = (0..59).map { "%02d".format(it) }
         val NOW: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
         val LISTED: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
-        val span = Regex("(?i)\\d.*\\b(to|till|until|se|tak)\\b.*\\d|\\d ?[-–] ?\\d|तक")
+        val span = Regex("(?i)\\d.*\\b(to|till|until|se|tak)\\b.*\\d|\\d ?[-–] ?\\d|से.*\\d|तक")
     }
 }
 

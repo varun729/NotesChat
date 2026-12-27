@@ -9,6 +9,7 @@ import dev.noteschat.core.EditableNotes
 import dev.noteschat.core.Entry
 import dev.noteschat.core.EventLink
 import dev.noteschat.core.EventLinks
+import dev.noteschat.core.Log
 import dev.noteschat.core.Note
 import dev.noteschat.core.PathIds
 
@@ -145,11 +146,18 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 3)
     // Chat history
 
     fun messages(limit: Int): List<ChatMessage> =
-        readableDatabase.rawQuery(
-            "SELECT id, from_user, text, cards, created_at FROM messages ORDER BY id DESC LIMIT $limit", null,
-        ).rows {
-            ChatMessage(getLong(0), getInt(1) == 1, getString(2), CardJson.decode(getString(3)), getLong(4))
-        }.reversed()
+        readableDatabase.rawQuery("SELECT id FROM messages ORDER BY id DESC LIMIT $limit", null).rows { getLong(0) }.reversed().mapNotNull(::message)
+
+    /** One by one, because a single row that can't be read must not take the others with it. */
+    private fun message(id: Long): ChatMessage? = try {
+        readableDatabase.rawQuery("SELECT id, from_user, text, cards, created_at FROM messages WHERE id = ?", arrayOf("$id")).rows {
+            val (cards, bad) = CardJson.decodeAll(getString(3))
+            ChatMessage(getLong(0), getInt(1) == 1, getString(2) + if (bad == 0) "" else "\n\n(Something here can't be shown any more.)", cards, getLong(4))
+        }.firstOrNull()
+    } catch (e: RuntimeException) {
+        Log.e("NotesDb", "Message $id can't be read", e)
+        null
+    }
 
     fun insertMessage(fromUser: Boolean, text: String): ChatMessage {
         val now = System.currentTimeMillis()

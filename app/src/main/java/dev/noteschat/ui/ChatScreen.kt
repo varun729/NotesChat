@@ -51,6 +51,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -260,7 +262,7 @@ private fun Setup(state: ModelState, controller: ChatController, modifier: Modif
             (state as? ModelState.Missing)?.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Allow mobile data", Modifier.weight(1f))
-                Switch(checked = mobileData, onCheckedChange = { mobileData = it })
+                Switch(checked = mobileData, onCheckedChange = { mobileData = it }, modifier = Modifier.semantics { contentDescription = "Allow mobile data" })
             }
             Button(onClick = { controller.download(mobileData) }) { Text("Download model") }
             if (which != LocalModel.GEMMA) TextButton(onClick = { controller.useModel(LocalModel.GEMMA) }) { Text("Use ${LocalModel.GEMMA.title} instead") }

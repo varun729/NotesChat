@@ -21,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,9 @@ internal fun YouTubeDialog(onClose: () -> Unit) {
     var state by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val print = remember { fingerprint(context) }
+    // Google may answer after the dialog is closed, and then there is nothing left to show it in.
+    var open by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { open = false } }
 
     fun list(result: AuthorizationResult) {
         val token = result.accessToken
@@ -104,10 +108,11 @@ internal fun YouTubeDialog(onClose: () -> Unit) {
         val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/youtube.readonly"))).build()
         Identity.getAuthorizationClient(context).authorize(request)
             .addOnSuccessListener { result ->
+                if (!open) return@addOnSuccessListener
                 val pending = result.pendingIntent
                 if (result.hasResolution() && pending != null) ask.launch(IntentSenderRequest.Builder(pending.intentSender).build()) else list(result)
             }
-            .addOnFailureListener(::failed)
+            .addOnFailureListener { if (open) failed(it) }
     }
 
     AlertDialog(

@@ -60,6 +60,7 @@ class Agent(
         }
         var rounds = 0
         var refusals = 0
+        var events = 0
         val moments = mutableMapOf<String, When>()
 
         /** The model names the event, and the form finds out the day and time. */
@@ -72,15 +73,21 @@ class Agent(
                 "change_event" -> if (call.args["done"].toString() == "true") return call.args
                 else -> return call.args
             }
-            // With several requests in one message, the form is told which one it is about.
-            val about = text.takeIf { kind == Kind.SEVERAL && it.isNotBlank() && DateCheck.day(message, now.toLocalDate()) == null }
+            // With several events in one message, the form is told which one it is about.
+            val several = DateCheck.times(message) > 1 || events > 0 || kind == Kind.SEVERAL && DateCheck.day(message, now.toLocalDate()) == null
+            val about = text.takeIf { several && it.isNotBlank() && NoteTools.MESSAGE_TOKEN !in it }
+            if (change == null) events++
             val found = moments.getOrPut("${change?.id} $about") { WhenForm(asker).fill(message, now, about, change) }
             return (call.args - setOf("date", "time", "end_time")) +
-                listOfNotNull(found.date?.let { "date" to "$it" }, found.time?.let { "time" to "$it" }, found.end?.let { "end_time" to "$it" })
+                listOfNotNull(found.date?.let { "date" to "$it" }, found.time?.let { "time" to "$it" }, found.end?.let { "end_time" to "$it" }, "sure" to true, if (found.unsure) "unsure" to true else null)
         }
         suspend fun handle(request: String): ModelReply {
             var reply = model.sendUser(request, onText)
-            while (reply.calls.isNotEmpty() && rounds++ < MAX_ROUNDS) {
+            while (reply.calls.isNotEmpty()) {
+                if (rounds++ >= MAX_ROUNDS) {
+                    tools.giveUp(reply.calls)
+                    return ModelReply("", emptyList())
+                }
                 onText("")
                 val calls = reply.calls
                 val results = calls.map {
@@ -100,8 +107,10 @@ class Agent(
             return reply
         }
         // The model sometimes says "saved" without calling a tool. A question back to the user is fine, though.
-        fun didNothing(reply: ModelReply) = kind in ACTING && added == 0 && proposals == 0 && duplicates.isEmpty() &&
-            !tools.wrote && '?' !in reply.text
+        fun didNothing(reply: ModelReply) = added == 0 && proposals == 0 && duplicates.isEmpty() && !tools.wrote &&
+            (claimsDone.containsMatchIn(reply.text) && kind != Kind.QUESTION || kind in ACTING && '?' !in reply.text)
+        // It says "saved", or nothing that makes sense, although it had its second chance.
+        fun empty(text: String) = text.isBlank() || claims.containsMatchIn(text) || claimsDone.containsMatchIn(text) || brokenCall.containsMatchIn(text) || Kind.entries.any { it.word == text.trim().lowercase() }
         suspend fun turn(): ModelReply {
             var reply = handle(listOfNotNull(calendar(kind, message, now), Decision.handle(kind)).joinToString("\n\n"))
             if (didNothing(reply) && !tools.failedToWrite) {
@@ -109,7 +118,7 @@ class Agent(
                 reply = handle(NUDGE)
             }
             // The model tried to save and gave up after an error, so the app saves the text as it is.
-            if (kind == Kind.SAVE && tools.refused.isNotEmpty() && didNothing(reply)) {
+            if (kind == Kind.SAVE && (tools.refused.isNotEmpty() || empty(reply.text)) && didNothing(reply)) {
                 tools.saveAsIs()
                 return ModelReply("", emptyList())
             }
@@ -131,15 +140,17 @@ class Agent(
             stopped = e.message?.lineSequence()?.first()?.take(160) ?: e.javaClass.simpleName
             ModelReply("", emptyList())
         }
-        val nothingDone = added == 0 && proposals == 0 && (tools.failedToWrite || didNothing(reply))
+        val nothingDone = added == 0 && proposals == 0 && (tools.failedToWrite || didNothing(reply) || duplicates.isEmpty() && claimsDone.containsMatchIn(reply.text))
         if (duplicates.isNotEmpty() && added == 0 && proposals == 0) {
             return "Already in ${duplicates.map { "\"${it.noteTitle}\"" }.distinct().joinToString(" and ")}, so nothing was added."
         }
         // It also sometimes says "added" or "deleted" about a change that still waits for the user.
-        val said = readable(reply.text.trim()).takeUnless { nothingDone && claims.containsMatchIn(it) || Kind.entries.any { k -> k.word == it.lowercase() } || brokenCall.containsMatchIn(it) || thinking.containsMatchIn(it) }
-            ?.takeUnless { proposals > 0 && added == 0 && (!waits.containsMatchIn(it) || finished.containsMatchIn(it)) }
+        val said = readable(reply.text.trim()).takeUnless { nothingDone && (claims.containsMatchIn(it) || claimsDone.containsMatchIn(it) || waits.containsMatchIn(it)) || Kind.entries.any { k -> k.word == it.lowercase() } || brokenCall.containsMatchIn(it) || thinking.containsMatchIn(it) }
+            // While something waits, only a sentence about the waiting is certain to be true.
+            ?.takeUnless { proposals > 0 && (added > 0 || !waits.containsMatchIn(it) || claims.containsMatchIn(it) || claimsDone.containsMatchIn(it)) }
         val answer = said.orEmpty().ifEmpty {
             when {
+                proposals > 0 && added > 0 -> "The new part is saved. Please confirm or cancel the change below."
                 proposals > 0 -> "Please confirm or cancel the change below."
                 added > 0 -> "Saved."
                 else -> "I couldn't work that out. Could you say it another way?"
@@ -151,7 +162,9 @@ class Agent(
         return when {
             tools.notScheduled -> "$answer\n\n$NOT_SCHEDULED$reason"
             nothingDone -> "$answer\n\n$NOTHING_DONE"
+            tools.gaveUp -> "$answer\n\nThat was too much for one message, so I stopped before the end. Not saved: ${tools.refused.joinToString("; ") { it.take(200) }}. Please send the rest again from there."
             tools.refused.isNotEmpty() -> "$answer\n\nThis part was not saved: ${tools.refused.joinToString("; ") { it.take(200) }}"
+            tools.noEntry != null -> "$answer\n\n${tools.noEntry}"
             tools.calendarFailed -> "$answer\n\n$NO_ENTRY"
             stopped != null -> "$answer\n\n$STOPPED$reason"
             else -> answer + doubtful
@@ -182,12 +195,19 @@ class Agent(
         }
         val sources = notes.flatMap { listOf(it.title, it.body) } + entries + earlier + message + DateCheck.table(now.toLocalDate()) + "${now.year + 1}"
         // Short numbers are often counts, such as "3 items".
-        val wrong = Numbers.unknown(answer, sources).filter { it.length > 2 }.ifEmpty { return "" }
+        val wrong = Numbers.unknown(answer, sources).filter { it.length > 2 || Regex("(?i)(?<!\\d)$it(?=:\\d| ?[ap]\\.?m\\b| (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))").containsMatchIn(answer) }
+            .ifEmpty { otherDates(answer, notes, entries, message, now.toLocalDate()) }.ifEmpty { return "" }
         Log.w(TAG, "The numbers $wrong are not in the notes")
         val lines = notes.flatMap { it.lines }.filter { Numbers.of(it).isNotEmpty() }.map { it to NoteSearch.covered(message, it) }
             .filter { it.second > 0 }.sortedByDescending { it.second }.take(3).map { it.first }
         return if (lines.isEmpty()) "\n\nPlease check the numbers in this answer. They are not in your notes."
         else "\n\nThe numbers in this answer may be wrong. Your notes say:\n${lines.joinToString("\n")}"
+    }
+
+    /** Dates in the answer that are in no note and no entry, such as "9 December" for "29 December". Today and tomorrow may be worked out. */
+    private fun otherDates(answer: String, notes: List<Note>, entries: List<String>, message: String, today: java.time.LocalDate): List<String> {
+        val written = (notes.flatMap { listOf(it.title, it.body) } + entries + message).flatMapTo(HashSet(), DateCheck::datesIn).ifEmpty { return emptyList() }
+        return (DateCheck.datesIn(answer) - written - DateCheck.datesIn("$today ${today.plusDays(1)}")).filter { (month, _) -> written.any { it.first == month } }.map { "$it" }
     }
 
     /** What the second step needs to know about dates and the calendar. */
@@ -212,7 +232,7 @@ class Agent(
         val events = (coming + named).sortedBy { it.start }
         if (events.isEmpty()) return "The calendar has nothing in the next two weeks."
         val rest = all.size - coming.size
-        val until = coming.last().start.format(Entry.MODEL_DAY)
+        val until = (coming.lastOrNull()?.start ?: today).format(Entry.MODEL_DAY)
         return (if (rest > 0) "Calendar, only until $until. There is more from then on, so use find_events for that and later days" else "Calendar, the next two weeks") +
             "${if (named.isEmpty()) "" else ", and other matches"}:\n${events.joinToString("\n") { it.forModel }}"
     }
@@ -240,12 +260,19 @@ class Agent(
     }
 
     companion object {
-        private val noteNumber = Regex("(?i)\\[note (\\d{1,9})]|\\bnote (\\d{1,9})\\b|नोट (\\d{1,9})")
+        private val noteNumber = Regex("(?i)\\[note (\\d{1,9})]|(?<=\\b(?:in|to|from|of|see|and|or) )note (\\d{1,9})\\b|\\bnote (\\d{1,9})(?= (?:says|has|is|contains)\\b|[.,:;)]|$)|नोट (\\d{1,9})")
         private val eventAside = Regex("(?i) \\(event (id )?\\d{1,9}\\)")
         private val eventNumber = Regex("(?i)\\[event (\\d{1,9})]")
-        private val finished = Regex("(?i)\\b(has|have|is|are|was) (now |been |now been )?(cancell?ed|deleted|removed|moved|changed|updated|marked|renamed)\\b|(ho gay[aie]|kar di[ya]+)( gay[aie])? ?(hai|hain)?[.!]?$")
-        private val waits = Regex("(?i)confirm|cancel|approv|wait|pending|before|ask")
-        private val claims = Regex("(?i)\\b(saved|added|noted|recorded|updated|changed|deleted|removed|renamed|kar diy[ae]|kar di|likh diya|hata diy[ae])\\b")
+        private val waits = Regex("(?i)\\b(confirm\\w*|approv\\w*|waiting|pending|pushti)\\b")
+
+        /** Says that something is done, in words that are not used for telling what a note says. */
+        private val claimsDone = Regex(
+            "(?i)^\\W*(saved|added|noted|done|deleted|removed|cancell?ed|moved|updated|changed|marked)\\b|" +
+                "\\b(I|I've|I have|we) (have |just |now )*(saved|added|noted|recorded|deleted|removed|cancell?ed|moved|updated|changed|created|marked|set)\\b|" +
+                "\\b(has|have|is|are) (now |been |now been )(saved|added|deleted|removed|cancell?ed|moved|updated|changed|created|marked|renamed)\\b|" +
+                "\\b(cancell?ed|deleted|removed)\\W*$|\\b(save|add|note|delete|update|cancel|set|remove|change)d? (ho gay[aei]|kar (di|li)y?[ae]?)\\b|(नोट|सेव|ऐड|डिलीट) (कर|हो)",
+        )
+        private val claims = Regex("(?i)\\b(saved|added|noted|recorded|updated|changed|deleted|removed|renamed|cancell?ed|moved|kar diy[ae]|kar di|likh diya|hata diy[ae])\\b")
         /** A tool call that came out as text, so that it did not run. */
         private val brokenCall = Regex("^(call:\\s*)?[a-z]+_[a-z_]+\\s*[({]")
         /** Thoughts that came out as the answer. */
@@ -255,7 +282,7 @@ class Agent(
             "Only if there is really nothing to save, change or delete, say so."
         private const val ANSWER = "Reply to the user's message now."
         private const val READ_ON = "Now go on with the user's message, using what the tool returned."
-        const val MAX_ROUNDS = 8
+        const val MAX_ROUNDS = 16
         private const val MAX_REFUSALS = 3
         private const val MAX_EVENTS = 10
         private const val TAG = "Agent"
@@ -382,14 +409,15 @@ object Prompt {
 object Confirmation {
     enum class Answer { YES, YES_ALL, NO }
 
-    private val yes = setOf("yes", "y", "yeah", "yep", "ok", "okay", "sure", "confirm", "confirmed", "do it",
-        "go ahead", "yes please", "yes do it", "haan", "haan ji", "हाँ", "हां")
+    private val yes = setOf("yes", "y", "yeah", "yep", "ok", "okay", "sure", "confirm", "confirmed", "confirm it", "do it",
+        "go ahead", "yes do it", "haan", "haan kar do", "han", "kar do", "theek hai", "thik hai", "ok do it", "हाँ", "हां", "ठीक है", "कर दो", "हाँ कर दो", "हां कर दो")
     private val all = setOf("yes to all", "confirm all", "yes all", "all of them", "yes all of them")
-    private val no = setOf("no", "n", "nope", "cancel", "don't", "dont", "stop", "no thanks", "never mind",
-        "nevermind", "cancel all", "no to all", "nahi", "नहीं")
+    private val no = setOf("no", "n", "nope", "cancel", "cancel it", "don't", "dont", "don't do it", "stop", "never mind",
+        "nevermind", "cancel all", "no to all", "nahi", "nahin", "mat karo", "rehne do", "नहीं", "मत करो", "रहने दो")
+    private val polite = Regex(" (ji|please|जी|thanks|thank you)$|^(please) ")
 
     fun parse(text: String): Answer? {
-        val t = text.lowercase().replace('’', '\'').trim(' ', '.', '!', ',', '\n').replace(Regex("[,\\s]+"), " ")
+        val t = text.lowercase().replace('’', '\'').trim(' ', '.', '!', ',', '\n').replace(Regex("[,\\s]+"), " ").replace(polite, "")
         return when (t) {
             in all -> Answer.YES_ALL
             in yes -> Answer.YES

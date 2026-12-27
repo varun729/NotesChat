@@ -20,7 +20,7 @@ object Consolidation {
 
     /** The titles that [text] links to, in lower case. */
     fun links(text: String): List<String> =
-        (wikiLink.findAll(text).map { it.groupValues[1] } + markdownLink.findAll(text).map { it.groupValues[1].replace("%20", " ") })
+        (wikiLink.findAll(text).map { it.groupValues[1] } + markdownLink.findAll(text).map { it.groupValues[1].let { try { java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") } catch (_: IllegalArgumentException) { it } } })
             .map { it.substringAfterLast('/').removeSuffix(".md").trim().lowercase() }.toList()
 
     /** Notes that may be part of a merge at all. */
@@ -75,9 +75,11 @@ object Consolidation {
         append("same subject. Two dishes, two people or two products do not. If there are none, write \"Together: none\".")
     }
 
+    private val numbers = Regex("\\d+(?:\\s*(?:,|and|&)\\s*(?:and )?(?:note )?\\d+)*")
+
     fun parse(answer: String, set: List<Note>): List<Note> =
-        Regex("\\d+").findAll(answer.lines().lastOrNull { it.contains("together", ignoreCase = true) }.orEmpty())
-            .mapNotNull { set.getOrNull(it.value.toInt() - 1) }.distinct().toList().takeIf { it.size > 1 }.orEmpty()
+        Regex("\\d+").findAll(numbers.find(answer.lines().lastOrNull { it.contains("together", ignoreCase = true) }.orEmpty())?.value.orEmpty())
+            .mapNotNull { n -> n.value.toIntOrNull()?.let { set.getOrNull(it - 1) } }.distinct().toList().takeIf { it.size > 1 }.orEmpty()
 
     /**
      * The notes of a vault together with those still in the app, which get negative numbers. Each of the latter is
@@ -108,8 +110,9 @@ object Consolidation {
         var repeats = 0
         val body = StringBuilder(group.keep.body.trimEnd())
         for (note in group.merge) {
-            // Inside code, tables and running text, a repeated line has its place.
-            val plain = note.lines.none { it.startsWith("```") || it.trimStart().startsWith("|") }
+            // "Advance paid" in the note about Ravi says nothing about Sita. Only two notes with one title are the same list.
+            // Under a heading or another line, inside code, tables and running text, a repeated line has its place.
+            val plain = sameTitle(note, group.keep) && (note.lines + group.keep.lines).none { it.startsWith("#") || it.startsWith("\t") || it.startsWith("  ") } && note.lines.none { it.startsWith("```") || it.trimStart().startsWith("|") }
             val rest = note.lines.filter { line ->
                 val repeat = plain && line.length <= 200 && NoteSearch.tokens(line).isNotEmpty() && !Recordings.isLink(line) && same(line) in seen
                 if (repeat) repeats++
@@ -133,7 +136,12 @@ object Consolidation {
     private val somethingElse = Regex("(?i)^\\s*(add|remind|note|save|write|from now|always|likho|yaad)\\b|\\brules?\\b")
 
     /** Whether the message asks to consolidate everything, rather than something about certain notes. */
-    fun isAskedFor(message: String): Boolean = asked.containsMatchIn(message) && !somethingElse.containsMatchIn(message)
+    fun isAskedFor(message: String): Boolean = asked.containsMatchIn(message) && !somethingElse.containsMatchIn(message) &&
+        // "Organise my notes for the meeting on Monday" is something to remember.
+        (NoteSearch.tokens(asked.replace(message, " ")) - around).isEmpty()
+
+    private val around = setOf("please", "can", "could", "you", "now", "again", "together", "for", "me", "up", "kar", "karo", "do", "dena", "the", "my", "all", "everything",
+        "and", "them", "into", "one", "it", "this", "so", "that", "are", "is", "to", "want", "need", "i", "let", "s", "lets", "hey", "ok", "okay", "app", "obsidian", "vault", "notes", "in", "of", "similar", "duplicate", "duplicates", "remove")
 
     fun mark(notes: List<Note>): Int = notes.fold(7) { h, n -> 31 * (31 * h + n.title.hashCode()) + n.body.hashCode() }
 

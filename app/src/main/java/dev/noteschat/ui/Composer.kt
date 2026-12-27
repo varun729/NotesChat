@@ -32,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.noteschat.ChatController
 import dev.noteschat.R
@@ -52,7 +54,10 @@ internal fun Composer(ready: Boolean, busy: Boolean, controller: ChatController)
     val askMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) controller.listen() else controller.microphoneRefused()
     }
+    val draft by controller.draft.collectAsState()
     InputBar(
+        text = draft,
+        onText = controller::write,
         ready = ready,
         busy = busy,
         voice = voice,
@@ -75,9 +80,11 @@ internal fun Composer(ready: Boolean, busy: Boolean, controller: ChatController)
     )
 }
 
-/** Speech arrives here as ordinary text to edit. Only the Send button passes it on. */
+/** Speech arrives here as ordinary text to edit. Only the Send button passes it on. [text] is cleared by the controller once the message is stored. */
 @Composable
 internal fun InputBar(
+    text: String,
+    onText: (String) -> Unit,
     ready: Boolean,
     busy: Boolean,
     voice: VoiceState,
@@ -95,7 +102,6 @@ internal fun InputBar(
     player: Player,
     onRemoveRecording: () -> Unit,
 ) {
-    var text by rememberSaveable { mutableStateOf("") }
     var spoken by rememberSaveable { mutableStateOf(false) }
     var askRemove by rememberSaveable { mutableStateOf(false) }
     var askDiscard by rememberSaveable { mutableStateOf(false) }
@@ -107,7 +113,7 @@ internal fun InputBar(
     }
     LaunchedEffect(transcript) {
         if (transcript != null) {
-            text = if (text.isBlank()) transcript else "${text.trimEnd()} $transcript"
+            onText(if (text.isBlank()) transcript else "${text.trimEnd()} $transcript")
             spoken = true
             onTranscriptTaken()
         }
@@ -146,7 +152,7 @@ internal fun InputBar(
                     val possible = keep || voice.seconds < Recordings.MAX_SECONDS
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Keep the recording, up to ${Recordings.MAX_SECONDS} seconds", Modifier.weight(1f).padding(start = 12.dp))
-                        Switch(checked = keep, onCheckedChange = onKeep, enabled = possible)
+                        Switch(checked = keep, onCheckedChange = onKeep, modifier = Modifier.semantics { contentDescription = "Keep the recording" }, enabled = possible)
                     }
                 }
             }
@@ -161,7 +167,7 @@ internal fun InputBar(
                 OutlinedTextField(
                     value = text,
                     onValueChange = {
-                        text = it
+                        onText(it)
                         if (it.isBlank()) spoken = false
                     },
                     modifier = Modifier.weight(1f),
@@ -182,7 +188,6 @@ internal fun InputBar(
                     FilledIconButton(
                         onClick = {
                             onSend(text)
-                            text = ""
                             spoken = false
                         },
                         enabled = if (text.isBlank()) recording != null else ready,

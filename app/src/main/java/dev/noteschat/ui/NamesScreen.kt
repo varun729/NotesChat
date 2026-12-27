@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -28,12 +29,23 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun NamesScreen(saved: String, found: List<String>, onSave: (String) -> Unit, onBack: () -> Unit) {
     var text by rememberSaveable { mutableStateOf(saved) }
-    BackHandler(onBack = onBack)
+    var askDiscard by rememberSaveable { mutableStateOf(false) }
+    val leave = { if (text != saved) askDiscard = true else onBack() }
+    BackHandler(onBack = leave)
+    if (askDiscard) {
+        AlertDialog(
+            onDismissRequest = { askDiscard = false },
+            title = { Text("Leave without saving?") },
+            text = { Text("Your changes to the names will be lost.") },
+            confirmButton = { TextButton(onClick = onBack) { Text("Leave") } },
+            dismissButton = { TextButton(onClick = { askDiscard = false }) { Text("Keep editing") } },
+        )
+    }
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Names") },
-                navigationIcon = { BackButton(onBack) },
+                navigationIcon = { BackButton(leave) },
                 actions = {
                     TextButton(
                         onClick = {

@@ -90,4 +90,17 @@ class VaultNotesTest {
         file("Documents/Mine/.obsidian/app.json", "{}"); file("Android/data/x/.obsidian/app.json", "{}")
         assertEquals(listOf("Mine"), VaultNotes.find(root).map { it.name })
     }
+
+    @Test fun `a file in another encoding is not spoilt, and the case of a title can be changed`() {
+        val file = File(root, "Cafe.md").apply { writeBytes(byteArrayOf(0x43, 0x61, 0x66, 0xE9.toByte(), 0x0A)) }
+        val bytes = file.readBytes().toList()
+        assertTrue(runCatching { vault.append(vault.all().first { it.title == "Cafe" }.id, "new") }.isFailure)
+        assertEquals(bytes, file.readBytes().toList())
+        File(root, "shopping.md").writeText("a\r\nb\n")
+        val list = vault.all().first { it.title == "shopping" }
+        assertTrue(vault.replaceIfUnchanged(list, "Shopping", list.body))
+        assertTrue(File(root, "Shopping.md").isFile)
+        vault.append(list.id, "c")
+        assertEquals("a\r\nb\nc\n", File(root, "Shopping.md").readText())
+    }
 }

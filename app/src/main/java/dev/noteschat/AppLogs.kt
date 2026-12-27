@@ -45,6 +45,20 @@ class AppLogs(private val context: Context) {
         }
     }
 
+    /** Whether the last end of the app may have come from its use of memory. If Android does not say, the answer is yes. */
+    fun mayHaveRunOutOfMemory(): Boolean {
+        val last = try {
+            context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()?.reason
+        } catch (_: RuntimeException) {
+            null
+        }
+        return last !in setOf(
+            ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_ANR, ApplicationExitInfo.REASON_EXIT_SELF,
+            ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED, ApplicationExitInfo.REASON_PERMISSION_CHANGE,
+            ApplicationExitInfo.REASON_PACKAGE_UPDATED, ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE,
+        )
+    }
+
     /** Why Android ended the app the last few times: a native crash or a lack of memory leaves no other trace. */
     private fun endings() {
         val manager = context.getSystemService(ActivityManager::class.java)

@@ -36,14 +36,17 @@ data class Entry(
 
     /** For the model. */
     val forModel: String get() = "[event $id] ${start.format(MODEL_DAY)} " +
-        (if (allDay) "all day" else "${start.toLocalTime()}-${end.toLocalTime()}") + " $title" +
+        (if (allDay) "all day" else "${start.toLocalTime()}-${end.toLocalTime()}") + " ${flat(title)}" +
         listOfNotNull(
-            place.takeIf { it.isNotBlank() }?.let { "at $it" },
+            place.takeIf { it.isNotBlank() }?.let { "at ${flat(it)}" },
             "repeats".takeIf { repeats },
-            "read only, in calendar $calendar".takeIf { !own },
+            "read only, in calendar ${flat(calendar)}".takeIf { !own },
         ).joinToString("; ").let { if (it.isEmpty()) "" else " ($it)" }
 
     companion object {
+        /** Others can write into a calendar. A line break could make their text look like a message of the user. */
+        private fun flat(text: String) = text.replace(Regex("\\s+"), " ").trim().take(120)
+
         /** A time as a moment, so that it still means the same after the phone's time zone changes. A whole day has no zone. */
         fun store(time: LocalDateTime, day: Boolean): String =
             if (day) "$time" else "${time.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()}"
@@ -158,13 +161,19 @@ object DateCheck {
         words("tomorrow|kal|कल") to 1L,
         words("today|tonight|aaj|आज") to 0L,
     )
-    private const val HINDI_DAYS = "(?:som|mangal|budh|guru|shukra?|shani|ravi)[vw]aa?r|itwaa?r|(?:सोम|मंगल|बुध|गुरु|शुक्र|शनि|रवि)वार|इतवार"
+    private const val HINDI_DAYS = "(?:som|mangal|budh|guru|veer|brihaspati|bruhaspati|shukra?|shani|ravi)[vw]aa?r|[ie]twaa?r|" +
+        "(?:सोम|मंगल|बुध|गुरु|गुरू|वीर|बृहस्पति|शुक्र|शनि|रवि)वार|इतवार|एतवार"
     private const val DAYS = "(?:mon|tues|wednes|thurs|fri|satur|sun)day|$HINDI_DAYS"
+    // "Sat" and "sun" are words too, so they need something around them that belongs to a day.
+    private const val DAY_BEFORE = "(?<=\\bon |\\bnext |\\bthis |\\bby |\\bcoming )"
+    private const val DAY_AFTER = "(?= (?:at|morning|evening|afternoon|night|noon|\\d))"
+    private fun short(day: String) = "$DAY_BEFORE$day|(?<!\\bthe )$day$DAY_AFTER"
     private val weekdays = mapOf(
-        DayOfWeek.MONDAY to "monday|som[vw]aa?r|सोमवार", DayOfWeek.TUESDAY to "tuesday|mangal[vw]aa?r|मंगलवार",
-        DayOfWeek.WEDNESDAY to "wednesday|budh[vw]aa?r|बुधवार", DayOfWeek.THURSDAY to "thursday|guru[vw]aa?r|गुरुवार",
-        DayOfWeek.FRIDAY to "friday|shukra?[vw]aa?r|शुक्रवार", DayOfWeek.SATURDAY to "saturday|shani[vw]aa?r|शनिवार",
-        DayOfWeek.SUNDAY to "sunday|ravi[vw]aa?r|itwaa?r|रविवार|इतवार",
+        DayOfWeek.MONDAY to "monday|mon|som[vw]aa?r|सोमवार", DayOfWeek.TUESDAY to "tuesday|tues?|mangal[vw]aa?r|मंगलवार",
+        DayOfWeek.WEDNESDAY to "wednesday|wed|budh[vw]aa?r|बुधवार",
+        DayOfWeek.THURSDAY to "thursday|thu(?:rs?)?|(?:guru|veer|brihaspati|bruhaspati)[vw]aa?r|गुरुवार|गुरूवार|वीरवार|बृहस्पतिवार",
+        DayOfWeek.FRIDAY to "friday|fri|shukra?[vw]aa?r|शुक्रवार", DayOfWeek.SATURDAY to "saturday|${short("sat")}|shani[vw]aa?r|शनिवार",
+        DayOfWeek.SUNDAY to "sunday|${short("sun")}|ravi[vw]aa?r|[ie]twaa?r|रविवार|इतवार|एतवार",
     ).mapValues { words(it.value) }
     private const val MONTHS = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
     private const val NOT_A_TIME = "(?! ?(?:[ap]\\.?m\\b|baje|o'?clock|बजे|[:.]\\d))"
@@ -172,7 +181,7 @@ object DateCheck {
     private val monthDay = Regex("(?i)$FROM($MONTHS)\\.? (\\d{1,2})(?:st|nd|rd|th)?\\b$NOT_A_TIME")
     private const val SHORT_DAYS = "mon|tues?|wed|thu(?:rs?)?|fri|sat|sun"
     private val repeating = Regex(
-        "(?i)$FROM(?:daily|everyday|roz|roj|rozana|(?:weekly|monthly|yearly) on|every \\d+(?:st|nd|rd|th)|(?:every|each) (?:$SHORT_DAYS)|" +
+        "(?i)$FROM(?:daily(?! needs)|everyday|roz(?! se)|roj(?! se)|rozana|alternate days|(?:once|twice|thrice|\\d times) (?:a|every) (?:day|week|month)|(?:weekly|monthly|yearly) on|every \\d+(?:st|nd|rd|th)|(?:every|each) (?:$SHORT_DAYS)|" +
             "(?:every|each|har) (?:other |single |alternate |working |few |two |three |four |six |second |third |do |teen |char |\\d+(?:st|nd|rd|th)? )?" +
             "(?:days?|weeks?|months?|years?|hours?|mornings?|evenings?|afternoons?|nights?|weekdays?|weekends?|$DAYS|$MONTHS|" +
             "din|hafte|mahine|saal|subah|shaa?m|raat)|(?:mon|tues|wednes|thurs|fri|satur|sun)days|" +
@@ -182,7 +191,11 @@ object DateCheck {
     private val early = Regex("(?i)\\d ?a\\.?m\\b|${words("morning|night|midnight|early|subah|raat|tadke|savere|सुबह|रात").pattern}")
 
     /** "A day before", "by two days": then the day itself is not the one that is named. */
-    private val offset = words("before|after|later|earlier|within|until|till|pehle|baad|days?|weeks?|din|hafte|पहले|बाद|दिन|हफ्ते")
+    private val offset = words("before|after|later|earlier|within|until|till|last|ago|pehle|baad|pichh?l[aei]|days?|weeks?|din|hafte|पहले|बाद|दिन|हफ्ते|पिछले|पिछली")
+
+    /** Something that has happened belongs in the notes only. */
+    private val past = words("yesterday|last (?:night|week|month|year|$DAYS)|ago|pichh?l[aei]|पिछले|पिछली")
+    fun isPast(text: String) = past.containsMatchIn(text)
 
     private val periodic = words("weekly|monthly|yearly|annual")
     private val morning = Regex("(?i)\\d ?a\\.?m\\b|${words("morning|subah|savere|tadke|सुबह").pattern}")
@@ -241,7 +254,18 @@ object DateCheck {
         // "Tuesday, 29 December" names one day twice, so both have to fit. Two different days can't be told apart.
         val one = named.size == 1 || named.size == 2 &&
             message.substring(named[0].at.last + 1, named[1].at.first).matches(Regex("(?i)[\\s,(]*(?:the |on |ko )?"))
-        return named.takeIf { one && (0L..400L).any { days -> named.all { it.fits(today.plusDays(days)) } } }.orEmpty()
+        // "Tuesday 28 December" on a Monday is a mistake, and not meant for the year when it fits.
+        return named.takeIf { one && (0L..(if (named.size == 1) 366L else 300L)).any { days -> named.all { it.fits(today.plusDays(days)) } } }.orEmpty()
+    }
+
+    private val iso = Regex("\\b20\\d\\d-(\\d\\d)-(\\d\\d)\\b")
+
+    /** The dates in the text, as month and day. */
+    fun datesIn(text: String): Set<Pair<Int, Int>> {
+        fun month(name: String) = Month.entries.first { it.name.startsWith(name.take(3).uppercase()) }.value
+        return (dayMonth.findAll(text).map { month(it.groupValues[2]) to it.groupValues[1].toInt() } +
+            monthDay.findAll(text).map { month(it.groupValues[1]) to it.groupValues[2].toInt() } +
+            iso.findAll(text).map { it.groupValues[1].toInt() to it.groupValues[2].toInt() }).toSet()
     }
 
     /** What is wrong with [date], for the model, or null. */
@@ -255,7 +279,7 @@ object DateCheck {
         val named = named(message, today).ifEmpty { return null }
         // On a Sunday, "on Sunday" is not today.
         val first = if (named.size == 1 && weekdays.values.any { it.containsMatchIn(message) }) 1L else 0L
-        return (first..400L).map(today::plusDays).firstOrNull { day -> named.all { it.fits(day) } }
+        return (first..366L).map(today::plusDays).firstOrNull { day -> named.all { it.fits(day) } }
     }
 
     fun namesWeekday(text: String) = weekdays.values.any { it.containsMatchIn(text) }
@@ -270,26 +294,77 @@ object DateCheck {
 
     private val half = Regex("(?i)\\d ?[ap]\\.?m\\b|\\b(1[3-9]|2[0-3]|0\\d):\\d{2}\\b")
 
-    /** The time that the message names, if it names one only, as HH:MM. */
-    fun clockTime(message: String): String? {
-        val at = clock.findAll(message).toList().singleOrNull()?.range?.first ?: return null
-        val (hour, minute, half) = clockParts.find(message, at)?.destructured ?: return null
-        val evening = half.isEmpty() && hour.toInt() in 6..11 && late.containsMatchIn(message)
-        return parseTime("$hour:${minute.ifEmpty { "00" }}" + if (half.isNotEmpty()) " ${half.take(1)}m" else if (evening) " pm" else "")?.toString()
+    /** A time in the text, such as "5 pm", "17:30", "at 5" or "5 बजे". */
+    private class Clock(val at: IntRange, val hour: Int, val minute: Int, val half: Char?)
+
+    private const val LAST = "$|[,.;!?)](?!\\d)|\\s*$|\\s+(?:to|for|at|on|in|with|and|or|till|until|today|tonight|tomorrow|sharp|every|next|this|kal|aaj|parso|ko|se|tak|ka|ke|ki|please|$DAYS|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)\\b"
+    private val clocks = Regex(
+        "(?i)$FROM(\\d{1,2})(?:[:.](\\d{2}))? ?(?:([ap])\\.?m\\b|baje$TO|o'?clock$TO|बजे$TO)|" + // 5 pm, 5:30 baje
+            "$FROM(\\d{1,2}):(\\d{2})(?![:\\d])|" + // 17:30
+            "\\b(?:at|by|to) (\\d{1,2})(?=$LAST)", // at 5, but not "at 20 rupees" or "by 5 January"
+    )
+    private const val JOIN = "to|till|until|se|or|ya|and|aur|से|या|और|[-–&]"
+    private val joinedBefore = Regex("(?i)\\d(?: ?[ap]\\.?m| ?baje| ?बजे)? ?(?:$JOIN) ?$|\\d $")
+    private val joinedAfter = Regex("(?i)^ ?(?:$JOIN) ?\\d")
+
+    /** "Sadhe 5" is 5:30, and "quarter to 6" is 5:45. Those are left to the model. */
+    private val fraction = words("saa?dhe|savaa?|paune|quarter|half|साढ़े|साढे|सवा|पौने|past")
+
+    private fun clocks(text: String): List<Clock> = clocks.findAll(text).mapNotNull { m ->
+        val g = m.groupValues
+        val hour = (g[1] + g[4] + g[6]).toInt()
+        val minute = (g[2] + g[5]).ifEmpty { "0" }.toInt()
+        Clock(m.range, hour, minute, g[3].firstOrNull()?.lowercaseChar()).takeIf { hour in 0..23 && minute in 0..59 && (it.half == null || hour in 1..12) }
+    }.toList()
+
+    /** How many times of the day the text names. The two ends of "3 to 5 pm" count as one. */
+    fun times(text: String): Int = clocks(text).let { all ->
+        all.size - all.zipWithNext().count { (a, b) -> Regex("(?i)\\s*(?:to|till|until|se|से|[-–])\\s*").matches(text.substring(a.at.last + 1, b.at.first).ifEmpty { "x" }) }
     }
 
+    /** The time that the message names, if there is only one and no doubt about it, as HH:MM. */
+    fun clockTime(message: String): String? {
+        if (fraction.containsMatchIn(message)) return null
+        val one = clocks(message).singleOrNull() ?: return null
+        if (joinedBefore.containsMatchIn(message.substring(0, one.at.first)) || joinedAfter.containsMatchIn(message.substring(one.at.last + 1))) return null
+        val night = late.containsMatchIn(message)
+        if (one.hour == 12 && one.half == null && night) return null // Midnight, or half past noon?
+        val hour = when {
+            one.half != null -> one.hour % 12 + if (one.half == 'p') 12 else 0
+            one.hour in 6..11 && night -> one.hour + 12
+            else -> one.hour
+        }
+        return LocalTime.of(hour, one.minute).toString()
+    }
+
+    /** Numbers that may be an hour: all that are not part of a date. */
+    fun hoursIn(message: String): Set<Int> = Regex("\\d{1,2}").findAll(monthDay.replace(dayMonth.replace(message, " "), " ")).map { it.value.toInt() }.toSet()
+
+    /**
+     * The next moment that fits what was said. "Tonight at 12:30 am" is after midnight, and "at 7" said at ten in the
+     * evening is tomorrow. With [date] given, a time that has passed stays in the past, unless the half of the day is open.
+     */
+    fun moment(date: LocalDate?, time: LocalTime, message: String, now: LocalDateTime): LocalDateTime {
+        val today = now.toLocalDate()
+        if ((date == null || date == today) && time.hour < 5 && tonight.containsMatchIn(message)) return today.plusDays(1).atTime(time)
+        val said = (date ?: today).atTime(time)
+        if (said > now || date != null && date != today) return said
+        val later = said.plusHours(12)
+        if (time.hour < 12 && !namesHalf(message) && !early.containsMatchIn(message) && later > now && later.toLocalDate() == today) return later
+        return if (date == null) said.plusDays(1) else said
+    }
+
+    private val tonight = words("tonight|aaj raat|आज रात|raat|रात")
     private val year = Regex("\\b20\\d\\d\\b")
-    private val clockParts = Regex("(?i)(\\d{1,2})(?:[:.](\\d{2}))?(?: ?([ap]\\.?m)\\b)?")
     private val late = words("evening|night|tonight|shaa?m|raat|शाम|रात")
 
     /** Whether the text names a day at all. */
     fun namesDay(text: String) = relative.any { it.first.containsMatchIn(text) } || weekdays.values.any { it.containsMatchIn(text) } ||
         dayMonth.containsMatchIn(text) || monthDay.containsMatchIn(text)
 
-    private val clock = Regex("(?i)\\b\\d{1,2}([:.]\\d{2})? ?([ap]\\.?m\\b|baje|o'?clock)|\\b\\d{1,2}:\\d{2}\\b|\\b(at|by) \\d{1,2}\\b(?![.,:]?\\d)|\\d ?बजे")
     private val reminding = Regex("(?i)\\b(remind\\w*|yaad|forget|bhool\\w*|bhul\\w*|due|deadline|last date|alarm|alert)\\b|याद|भूल")
 
-    fun namesTime(text: String) = clock.containsMatchIn(text)
+    fun namesTime(text: String) = clocks(text).isNotEmpty()
 
     /** Whether the user wants to be told at that time, rather than before it. */
     fun asksReminder(message: String) = reminding.containsMatchIn(message)

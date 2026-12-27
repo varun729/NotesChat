@@ -94,7 +94,12 @@ class GemmaEngine private constructor(
     private var calendar: Boolean = false,
 ) : ChatModel, Decider, Asker {
 
-    private var conversation: Conversation? = null
+    @Volatile private var conversation: Conversation? = null
+
+    /** Conversations started so far. The runtime does not give back all of their memory. */
+    var conversations = 0
+        private set
+    private var toolRan = false
     private var recap: List<String> = emptyList()
     private var recentChat: List<String> = emptyList()
 
@@ -128,6 +133,7 @@ class GemmaEngine private constructor(
     /** Call before each user message. [recentChat] is used only if a fresh conversation is needed. */
     fun beginTurn(recentChat: List<String>, currentInstructions: String, withCalendar: Boolean = false) {
         stopped = false
+        toolRan = false
         startedAt = SystemClock.elapsedRealtime()
         sawOutput = false
         this.recentChat = recentChat
@@ -137,6 +143,7 @@ class GemmaEngine private constructor(
         if (current != null && current.getTokenCount() > start.getTokenCount() + (if (calendar) which.rolloverTokens / 3 else which.rolloverTokens)) reset()
         if (conversation == null) {
             recap = recentChat
+            conversations++
             conversation = try {
                 start.clone()
             } catch (e: LiteRtLmJniException) {
@@ -167,6 +174,8 @@ class GemmaEngine private constructor(
     ): T = try {
         run(message())
     } catch (e: LiteRtLmJniException) {
+        // A new conversation would not know what the tools have done, and could do it again.
+        if (toolRan) throw e
         Log.w(TAG, "The model failed, so the conversation is rebuilt", e)
         base?.let { runCatching { it.close() } }
         base = null
@@ -180,8 +189,10 @@ class GemmaEngine private constructor(
         else "Earlier in this chat, for context:\n${earlier.joinToString("\n")}\n\n$text",
     )
 
-    override suspend fun sendToolResults(results: List<ToolResult>, onText: (String) -> Unit): ModelReply =
-        send(Message.tool(Contents.of(results.map { Content.ToolResponse(it.name, it.result) })), onText, thoughts = which.afterToolTokens)
+    override suspend fun sendToolResults(results: List<ToolResult>, onText: (String) -> Unit): ModelReply {
+        toolRan = true
+        return send(Message.tool(Contents.of(results.map { Content.ToolResponse(it.name, it.result) })), onText, thoughts = which.afterToolTokens)
+    }
 
     /**
      * A decision is only cut off by [limit]. The runtime's own responseFormat could restrict it to the
@@ -271,6 +282,7 @@ class GemmaEngine private constructor(
     /** Always short, so the digits come out right whatever the length of the chat. */
     override suspend fun <T> interview(intro: String, questions: suspend (suspend (String) -> String) -> T): T {
         val since = SystemClock.elapsedRealtime()
+        conversations++
         return engine.createConversation(
             ConversationConfig(
                 samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
@@ -355,7 +367,12 @@ class GemmaEngine private constructor(
                 ExperimentalFlags.enableConversationConstrainedDecoding = true
                 val base = if (forSpeech) null else engine.createConversation(conversationConfig(instructions, which, reasoning, calendar))
                 return GemmaEngine(engine, which, base, instructions, reasoning, calendar).also {
-                    if (precise) check(it.works()) { "32-bit numbers do not work on this phone" }
+                    try {
+                        if (precise) check(it.works()) { "32-bit numbers do not work on this phone" }
+                    } catch (e: Throwable) {
+                        runCatching { base?.close() } // Before the engine that it belongs to.
+                        throw e
+                    }
                 }
             } catch (e: Throwable) {
                 if (engine.isInitialized()) runCatching { engine.close() }

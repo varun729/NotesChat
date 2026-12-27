@@ -45,12 +45,8 @@ class AlarmForm(private val asker: Asker) {
         val at = after(message, now) ?: run {
             val said = WhenForm(asker).fill(message, now)
             val time = said.time ?: return AlarmAnswer(ASK_TIME, rest = rest)
-            if (days.isNotEmpty()) next(now, time) { it in days }
-            else if (said.date == null) next(now, time) { true }
-            else said.date.atTime(time).let {
-                // "Today at 6", said in the afternoon, is this evening, unless the user said which half of the day.
-                if (it <= now && !DateCheck.namesHalf(message) && time.hour < 12) it.plusHours(12) else it
-            }
+            if (said.unsure && days.isEmpty()) return AlarmAnswer("Which day do you mean? Please say it again with the full name of the day.", rest = rest)
+            if (days.isNotEmpty()) next(now, time) { it in days } else DateCheck.moment(said.date, time, message, now)
         }
         if (at <= now) return AlarmAnswer("${show(at)} has passed already, so I set no alarm.", rest = rest)
         // Another app can only give the clock an hour and a minute. It would then ring on the wrong day.
@@ -58,7 +54,7 @@ class AlarmForm(private val asker: Asker) {
             "Android lets me set alarms only for the next 24 hours, and ${show(at)} is later. I can put a reminder in your calendar instead. Just ask: \"remind me on ${at.format(DAY)} at ${at.format(CLOCK).lowercase()}\".",
             rest = rest,
         )
-        return AlarmAnswer("Shall I set this alarm?", Card.Alarm(newId(), at, days, label), rest)
+        return AlarmAnswer(if (DateCheck.times(message) > 1 || more.containsMatchIn(message)) "I can set one alarm at a time. Shall I set this one? Then ask for the other." else "Shall I set this alarm?", Card.Alarm(newId(), at, days, label), rest)
     }
 
     private fun next(now: LocalDateTime, time: LocalTime, on: (DayOfWeek) -> Boolean): LocalDateTime =
@@ -66,7 +62,10 @@ class AlarmForm(private val asker: Asker) {
 
     /** The user's own words come first. The model's choice counts only if they name no day. */
     private fun days(message: String, often: String?): List<DayOfWeek>? {
-        val named = DateCheck.weekdaysIn(message)
+        var named = DateCheck.weekdaysIn(message)
+        // "Monday to Friday" means the days between them, too.
+        if (named.size == 2 && dayRange.containsMatchIn(message)) named = DayOfWeek.entries.filter { it in named[0]..named[1] }
+        if (named.isNotEmpty() && except.containsMatchIn(message)) named = DayOfWeek.entries - named.toSet()
         val work = DayOfWeek.entries.take(5)
         return when {
             named.isNotEmpty() -> named
@@ -100,19 +99,31 @@ class AlarmForm(private val asker: Asker) {
         private val changing = Regex("(?i)^(please )?(change|move|shift|cancel|delete|remove|stop|turn off|switch off)\\b.{0,30}\\balarm|\\balarm\\b.{0,20}\\b(badal|hata|band kar|cancel kar)")
         private val weekdays = Regex("(?i)\\bweekdays?\\b|\\bworking days?\\b")
         private val weekend = Regex("(?i)\\bweekends?\\b")
-        private val inTime = Regex("(?i)\\b(?:in|after) (\\d{1,3}|an?|half an) ?(minutes?|mins?|hours?|hrs?)\\b|\\b(\\d{1,3}) ?(minutes?|mins?|ghante|ghanta|hours?) (?:baad|mein|me|later|from now)\\b")
+        private const val UNIT = "(minutes?|mins?|minat|hours?|hrs?|ghante|ghanta)"
+        private val inTime = Regex("(?i)\\b(?:in|after) ((?:(?:\\d{1,3}|an?|half an) ?$UNIT\\b(?: and | aur | )?)+)|\\b((?:\\d{1,3} ?$UNIT (?:and |aur )?)+)(?:baad|mein|me|later|from now)\\b")
+        private val part = Regex("(?i)(\\d{1,3}|half an|an?) ?$UNIT")
+        private val halves = Regex("(?i)\\b(sadhe|saadhe|dedh|dhai|half)\\b(?! an hour)|\\band a half\\b")
 
         /** Whether it is worth asking the model. */
         fun mayBe(message: String) = alarm.containsMatchIn(message)
 
-        private fun repeats(message: String) = DateCheck.repeats(message) || weekdays.containsMatchIn(message) || weekend.containsMatchIn(message)
+        private const val DAY_NAME = "(mon|tue|wed|thu|fri|sat|sun)[a-z]*"
+        private val dayRange = Regex("(?i)\\b$DAY_NAME ?(to|till|through|se|-|–) ?$DAY_NAME\\b")
+        private val except = Regex("(?i)\\b(except|but not|chh?od ?(?:kar|ke)|siv[ae]y?)\\b")
+
+        /** "At 6 and 7 am" are two alarms. */
+        private val more = Regex("(?i)\\d ?(am|pm|baje)? ?(and|aur|,|&) ?\\d{1,2}(:\\d\\d)? ?(am|pm|baje)")
+
+        private fun repeats(message: String) = DateCheck.repeats(message) || dayRange.containsMatchIn(message) || weekdays.containsMatchIn(message) || weekend.containsMatchIn(message)
 
         /** "In 20 minutes" needs no model. */
         private fun after(message: String, now: LocalDateTime): LocalDateTime? {
+            if (halves.containsMatchIn(message)) return null
             val m = inTime.findAll(message).toList().singleOrNull() ?: return null
-            val number = m.groupValues[1].ifEmpty { m.groupValues[3] }.lowercase()
-            val unit = m.groupValues[2].ifEmpty { m.groupValues[4] }.lowercase()
-            val minutes = when (number) { "a", "an" -> 1L; "half an" -> return now.plusMinutes(30).withSecond(0).withNano(0); else -> number.toLong() } * if (unit.startsWith("h") || unit.startsWith("g")) 60 else 1
+            val minutes = part.findAll(m.value).sumOf { p ->
+                val hours = p.groupValues[2].lowercase().first().let { it == 'h' || it == 'g' }
+                when (val n = p.groupValues[1].lowercase()) { "a", "an" -> if (hours) 60L else 1L; "half an" -> 30L; else -> n.toLong() * if (hours) 60 else 1 }
+            }
             // The clock has no seconds. Up, so that a minute is not lost.
             return now.plusMinutes(minutes).let { if (it.second > 0) it.plusMinutes(1) else it }.withSecond(0).withNano(0)
         }
