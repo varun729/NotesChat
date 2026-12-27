@@ -33,6 +33,7 @@ import dev.noteschat.data.NotesDb
 import dev.noteschat.llm.LocalModel
 import dev.noteschat.llm.Player
 import dev.noteschat.ui.AppTheme
+import dev.noteschat.ui.CalendarDialog
 import dev.noteschat.ui.InputBar
 import dev.noteschat.ui.InstructionsScreen
 import dev.noteschat.ui.LocalRecordings
@@ -115,6 +116,58 @@ class ScreenTest {
         compose.setContent { NotesChatUi(controller) }
         waitFor("Download model")
         shot("1-setup")
+    }
+
+    @Test fun `the calendar is set up step by step`() {
+        val provider = org.robolectric.Robolectric.buildContentProvider(FakeCalendarProvider::class.java).create("com.android.calendar").get()
+        val controller = ChatController(context)
+        compose.setContent { AppTheme { CalendarDialog(controller) {} } }
+        waitFor("adds only to one named Notes Chat")
+        shot("18-calendar")
+        controller.useCalendar(true)
+        compose.waitUntil(10_000) { controller.calendar.value == CalendarState.NotAllowed }
+        org.robolectric.Shadows.shadowOf(context as android.app.Application).grantPermissions(*dev.noteschat.data.PhoneCalendar.PERMISSIONS.toTypedArray())
+        controller.checkCalendar()
+        waitFor("There is no calendar named Notes Chat")
+        shot("19-missing")
+        provider.calendar(5, "Notes Chat", "me@example.com", "com.google")
+        compose.onNodeWithText("Look again").performScrollTo().performClick()
+        waitFor("Connected to Notes Chat in me@example.com")
+        controller.useCalendar(false)
+        waitFor("adds only to one named")
+    }
+
+    @Test fun `cards show the calendar entry, and undo and delete reach the calendar`() {
+        val provider = org.robolectric.Robolectric.buildContentProvider(FakeCalendarProvider::class.java).create("com.android.calendar").get()
+        provider.calendar(5, "Notes Chat", "me@example.com", "com.google")
+        org.robolectric.Shadows.shadowOf(context as android.app.Application).grantPermissions(*dev.noteschat.data.PhoneCalendar.PERMISSIONS.toTypedArray())
+        val phone = dev.noteschat.data.PhoneCalendar(context)
+        val at = java.time.LocalDate.now().plusDays(3).atTime(16, 0)
+        fun entry(title: String) = phone.add(dev.noteschat.core.Entry(0, title, at, at.plusHours(1), alertMinutes = 30))!!
+        val dentist = entry("Dentist")
+        val bank = entry("Bank")
+        val db = NotesDb(context)
+        val line = dev.noteschat.core.EventLine.of("Dentist at 4", dentist)
+        val note = notes().create("Dentist", line)
+        db.updateMessage(db.insertMessage(false, "Saved.").copy(cards = listOf(
+            Card.Added("a", note.id, note.title, line, createdNote = true, entry = dentist),
+            Card.Proposal("b", Change.EventOnly(bank.id, bank.title), calendar = listOf(dev.noteschat.core.EntryChange(bank, null))),
+        )))
+        val controller = ChatController(context).also { it.onForeground() }
+        compose.setContent { AppTheme {
+            val messages by controller.messages.collectAsState()
+            Messages(messages, false, controller, {}, Modifier.fillMaxSize())
+        } }
+        waitFor("New note: Dentist, and in your calendar")
+        waitFor("Alert 30 minutes before")
+        shot("20-event")
+        compose.onNodeWithText("Undo").performClick()
+        waitFor("Taken back from Dentist")
+        assertNull(phone.get(dentist.id))
+        assertEquals(0, notes().all().size)
+        compose.onNodeWithText("Delete").performClick()
+        waitFor("Deleted")
+        assertNull(phone.get(bank.id))
     }
 
     @Test fun `another model can be chosen, and Gemma comes back`() {

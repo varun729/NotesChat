@@ -1,5 +1,7 @@
 package dev.noteschat.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,9 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -58,11 +61,13 @@ import dev.noteschat.ModelState
 import dev.noteschat.R
 import dev.noteschat.core.Card
 import dev.noteschat.core.Change
+import dev.noteschat.core.Entry
 import dev.noteschat.core.NoteSearch
 import dev.noteschat.core.ProposalStatus
 import dev.noteschat.core.Recordings
 import dev.noteschat.core.WithInstructions
 import dev.noteschat.data.ChatMessage
+import dev.noteschat.data.PhoneCalendar
 import dev.noteschat.llm.LocalModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,6 +92,8 @@ fun ChatScreen(
     val notice by controller.modelNotice.collectAsState()
     var showModel by rememberSaveable { mutableStateOf(false) }
     if (showModel) ModelDialog(controller) { showModel = false }
+    var showCalendar by rememberSaveable { mutableStateOf(false) }
+    if (showCalendar) CalendarDialog(controller) { showCalendar = false }
     var showVault by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -140,6 +147,14 @@ fun ChatScreen(
                             },
                         )
                         DropdownMenuItem(
+                            text = { Text("Calendar and reminders") },
+                            enabled = !busy,
+                            onClick = {
+                                menu = false
+                                showCalendar = true
+                            },
+                        )
+                        DropdownMenuItem(
                             text = { Text("Model: ${which.title}") },
                             enabled = !busy,
                             onClick = {
@@ -171,6 +186,7 @@ fun ChatScreen(
                     notice?.let { NoticeLine(it, controller::dismissModelNotice) }
                     LeftNotesLine(controller, busy)
                     if (state is ModelState.Ready) MeaningLine(controller)
+                    if (state is ModelState.Ready) CalendarLine(controller)
                     Composer(state is ModelState.Ready, busy, controller)
                 }
             }
@@ -442,18 +458,56 @@ private fun AddedCard(card: Card.Added, onOpen: () -> Unit, onUndo: () -> Unit) 
         instruction -> "New instruction, from the next message"
         card.createdNote -> "New note: ${card.noteTitle}"
         else -> "Added to ${card.noteTitle}"
-    }
+    } + if (card.entry != null) ", and in your calendar" else ""
     CardFrame(colors.tertiary, title, onOpen) {
         Clip(card.text)
-        TextButton(onClick = onUndo, contentPadding = PaddingValues(0.dp)) { Text("Undo") }
+        card.entry?.let { EntryText(it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            TextButton(onClick = onUndo, contentPadding = PaddingValues(0.dp)) { Text("Undo") }
+            card.entry?.let { OpenEntry(it) }
+        }
     }
 }
+
+/** The calendar entry as it is there, so that a misunderstood date is noticed. */
+@Composable
+private fun EntryText(entry: Entry) {
+    val alert = when {
+        entry.alertMinutes == null -> ""
+        entry.allDay -> ". Alert the day before at 9:00 am"
+        entry.alertMinutes == 0 -> ". Alert at that time"
+        else -> ". Alert ${entry.alertMinutes} minutes before"
+    }
+    Text(
+        "${entry.title}: ${entry.whenText}$alert",
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+@Composable
+private fun OpenEntry(entry: Entry) {
+    val context = LocalContext.current
+    TextButton(
+        onClick = {
+            val open = Intent(Intent.ACTION_VIEW, PhoneCalendar.uri(entry.id))
+            try {
+                context.startActivity(Intent(open).setPackage(SAMSUNG_CALENDAR))
+            } catch (_: ActivityNotFoundException) {
+                runCatching { context.startActivity(open) }
+            }
+        },
+        contentPadding = PaddingValues(0.dp),
+    ) { Text("Open in calendar") }
+}
+
+private const val SAMSUNG_CALENDAR = "com.samsung.android.calendar"
 
 @Composable
 private fun ProposalCard(card: Card.Proposal, onConfirm: () -> Unit, onCancel: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val change = card.change
-    val deletes = change is Change.DeleteLines || change is Change.DeleteNote
+    val deletes = change is Change.DeleteLines || change is Change.DeleteNote || change is Change.EventOnly && card.calendar.all { it.after == null }
     val instruction = change.noteId == WithInstructions.ID
     val title = when (change) {
         is Change.ReplaceLine -> if (instruction) "Change an instruction" else "Change a line in ${change.noteTitle}"
@@ -461,9 +515,12 @@ private fun ProposalCard(card: Card.Proposal, onConfirm: () -> Unit, onCancel: (
         is Change.RenameNote -> "Rename note"
         is Change.RewriteInstructions -> "Reorganise the instructions"
         is Change.DeleteNote -> "Delete the note ${change.noteTitle}"
+        is Change.EventOnly -> if (deletes) "Delete from your calendar" else "Change in your calendar"
     }
     CardFrame(if (deletes) colors.error else colors.primary, title) {
+        if (card.reason.isNotEmpty()) Text(card.reason)
         when (change) {
+            is Change.EventOnly -> Unit
             is Change.ReplaceLine -> {
                 Clip(change.old.text.ifEmpty { "(empty line)" }, colors.error, struck = true, all = true)
                 Clip(change.new, colors.tertiary, all = true)
@@ -486,6 +543,15 @@ private fun ProposalCard(card: Card.Proposal, onConfirm: () -> Unit, onCancel: (
                 }
             }
         }
+        card.calendar.forEach { (before, after) ->
+            Text(
+                if (after == null) "Also removes from your calendar:".takeIf { change !is Change.EventOnly } ?: "This entry is only in the calendar:"
+                else "In your calendar:",
+                color = colors.onSurfaceVariant,
+            )
+            Clip("${before.title}, ${before.whenText}", colors.error, struck = true)
+            after?.let { Clip("${it.title}, ${it.whenText}", colors.tertiary) }
+        }
         when (card.status) {
             ProposalStatus.PENDING -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
@@ -497,7 +563,8 @@ private fun ProposalCard(card: Card.Proposal, onConfirm: () -> Unit, onCancel: (
             }
             ProposalStatus.APPLIED -> Outcome(if (deletes) "Deleted" else "Changed")
             ProposalStatus.DECLINED -> Outcome("Cancelled. Nothing was changed.")
-            ProposalStatus.OUTDATED -> Outcome("Not done, because the note changed after this was suggested. Ask again.")
+            ProposalStatus.OUTDATED -> Outcome(if (card.calendar.isEmpty()) "Not done, because the note changed after this was suggested. Ask again."
+                else "Not done, because the note or the calendar entry changed after this was suggested. Ask again.")
         }
     }
 }

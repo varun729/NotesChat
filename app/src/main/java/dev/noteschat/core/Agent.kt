@@ -21,6 +21,8 @@ class Agent(
     private val notes: AppendOnlyNotes,
     private val meaning: Meaning? = null,
     private val room: Room = Room.FULL,
+    private val agenda: AddOnlyAgenda? = null,
+    private val links: EventLinks? = null,
     private val decider: Decider,
 ) {
 
@@ -43,7 +45,7 @@ class Agent(
         var added = 0
         var proposals = 0
         val duplicates = mutableListOf<Card.Duplicate>()
-        val tools = NoteTools(notes, message, now.toLocalDate(), pending, newId, recording, kind, meaning, room) {
+        val tools = NoteTools(notes, message, now.toLocalDate(), pending, newId, recording, kind, meaning, room, agenda, links, now) {
             when (it) {
                 is Card.Added -> added++
                 is Card.Duplicate -> duplicates += it
@@ -74,7 +76,7 @@ class Agent(
                     ModelReply("", emptyList())
                 }
                 // Bolt sometimes stops without a word after reading a note.
-                val onlyRead = calls.all { it.name == "read_note" || it.name == "search_notes" }
+                val onlyRead = calls.all { it.name in NoteTools.READING }
                 if (onlyRead && reply.calls.isEmpty() && reply.text.isBlank()) reply = model.sendUser(READ_ON, onText)
             }
             return reply
@@ -82,7 +84,7 @@ class Agent(
         // The model sometimes says "saved" without calling a tool. A question back to the user is fine, though.
         fun didNothing(reply: ModelReply) = kind in ACTING && added == 0 && proposals == 0 && duplicates.isEmpty() &&
             !tools.wrote && '?' !in reply.text
-        var reply = handle(Decision.handle(kind))
+        var reply = handle(listOfNotNull(calendar(kind, message, now), Decision.handle(kind)).joinToString("\n\n"))
         if (didNothing(reply) && !tools.failedToWrite) {
             onText("")
             reply = handle(NUDGE)
@@ -103,7 +105,29 @@ class Agent(
             }
         }
         // The model sometimes says "saved" after a tool refused, so the truth is added here.
-        return if (nothingDone) "$answer\n\n$NOTHING_DONE" else answer
+        return when {
+            nothingDone -> "$answer\n\n$NOTHING_DONE"
+            tools.calendarFailed -> "$answer\n\n$NO_ENTRY"
+            else -> answer
+        }
+    }
+
+    /** What the second step needs to know about dates and the calendar. */
+    private fun calendar(kind: Kind, message: String, now: LocalDateTime): String? {
+        if (agenda == null || kind == Kind.RULE || kind == Kind.CHAT) return null
+        val dates = DateCheck.table(now.toLocalDate()).takeIf { kind != Kind.DELETE }
+        if (kind == Kind.SAVE) return dates
+        val today = now.toLocalDate().atStartOfDay()
+        val coming = agenda.between(today, today.plusDays(14)).take(10)
+        val words = NoteSearch.tokens(message)
+        val named = agenda.between(today.minusDays(60), today.plusDays(400))
+            .filter { it !in coming && NoteSearch.tokens(it.title).any(words::contains) }.distinctBy { it.id }.take(4)
+        val events = (coming + named).sortedBy { it.start }
+        return listOfNotNull(
+            dates,
+            if (events.isEmpty()) "The calendar has nothing in the next two weeks."
+            else "Calendar, the next two weeks${if (named.isEmpty()) "" else " and other matches"}:\n${events.joinToString("\n") { it.forModel }}",
+        ).joinToString("\n")
     }
 
     /** Note numbers mean nothing to the user, so an answer shows titles, each only once, and plain lists. */
@@ -117,11 +141,13 @@ class Agent(
             val name = Regex.escape(title)
             result = result.replace(Regex("\"$name\",? \\(?\"?$name\"?\\)?(?!\\w)", RegexOption.IGNORE_CASE), Regex.escapeReplacement("\"$title\""))
         }
+        result = eventNumber.replace(result) { m -> agenda?.get(m.groupValues[1].toLong())?.let { "\"${it.title}\"" } ?: m.value }
         return result.replace(Regex("(?m)^(\\d+)\\| "), "$1. ")
     }
 
     companion object {
         private val noteNumber = Regex("(?i)\\[note (\\d{1,9})]|\\bnote (\\d{1,9})\\b|नोट (\\d{1,9})")
+        private val eventNumber = Regex("(?i)\\[event (\\d{1,9})]")
         private val waits = Regex("(?i)confirm|cancel|approv|wait|pending|before|ask")
         private val claims = Regex("(?i)\\b(saved|added|noted|recorded|updated|changed|deleted|removed|renamed|kar diy[ae]|kar di|likh diya|hata diy[ae])\\b")
         /** A tool call that came out as text, so that it did not run. */
@@ -134,6 +160,7 @@ class Agent(
         private const val ANSWER = "Reply to the user's message now."
         private const val READ_ON = "Now go on with the user's message, using what the tool returned."
         const val MAX_ROUNDS = 8
+        const val NO_ENTRY = "The calendar entry could not be made, so this is only in your notes."
         const val NOTHING_DONE = "Nothing was saved or changed."
     }
 }
@@ -177,7 +204,18 @@ object Prompt {
         - Reply in one or two short sentences, in the language and letters of the user's message.
     """.trimIndent()
 
-    fun system(instructions: String, room: Room = Room.FULL): String = (if (room == Room.SMALL) short else full) + "\n\n" +
+    /** Added while a calendar is connected. */
+    private val calendar = """
+        Calendar: besides the notes there is the user's calendar.
+        - save: whatever happens or is due on a certain day, and every "remind me" with a day or time, goes in with save_event. That puts it in a note and in the calendar, so do not save it a second time. Without a day or time, save it as a note only.
+        - question: for plans, appointments, free time or a certain day, use the calendar entries shown, or find_events for other days, together with the notes.
+        - change: to move or rename something that has an event, or to mark it done, use change_event. delete: to cancel it, use cancel_event. Both also take care of its line in the note.
+        - Take event numbers from the entries shown or from find_events, and dates from the list of dates. The app writes "(..., calendar entry created)" in notes. Never write that yourself.
+        Examples: "dentist kal 5 baje" save. "remind me at 6 to call Ravi" save. "what's on tomorrow?" question. "dentist cancel karo" delete. "bank call is done" change.
+    """.trimIndent()
+
+    fun system(instructions: String, room: Room = Room.FULL, withCalendar: Boolean = false): String =
+        (if (room == Room.SMALL) short else full) + (if (withCalendar) "\n\n$calendar" else "") + "\n\n" +
         if (instructions.isEmpty()) "[note 0] Instructions\n(The user has not given any yet.)"
         else "The user's own instructions follow. Apply them to every message. They decide where and how things are saved.\n" +
             NoteFormat.note(Note(WithInstructions.ID, WithInstructions.TITLE, instructions, 0), WithInstructions.MAX_CHARS + 400)

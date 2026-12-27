@@ -11,6 +11,10 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
+    <!-- Used only if the user connects the calendar. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+
     <!-- Used only if the user connects an Obsidian vault, which lies in shared storage. -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"

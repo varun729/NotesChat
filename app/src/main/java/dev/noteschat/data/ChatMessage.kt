@@ -3,9 +3,12 @@ package dev.noteschat.data
 import dev.noteschat.core.Card
 import dev.noteschat.core.Change
 import dev.noteschat.core.Consolidation
+import dev.noteschat.core.Entry
+import dev.noteschat.core.EntryChange
 import dev.noteschat.core.LineRef
 import dev.noteschat.core.PlannedGroup
 import dev.noteschat.core.ProposalStatus
+import java.time.LocalDateTime
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,6 +29,7 @@ object CardJson {
     private fun encode(card: Card): JSONObject = when (card) {
         is Card.Added -> JSONObject().put("type", "added").put("id", card.id).put("note", card.noteId)
             .put("title", card.noteTitle).put("text", card.text).put("created", card.createdNote).put("undone", card.undone)
+            .put("entry", card.entry?.let(::encode))
         is Card.Plan -> JSONObject().put("type", "plan").put("id", card.id).put("status", card.status.name)
             .put("outcome", card.outcome).put("move", card.move).put("before", JSONArray(card.before.map { b ->
                 JSONObject().put("keep", b.keep).put("copy", b.copy).put("mark", b.mark)
@@ -42,8 +46,17 @@ object CardJson {
             .put("status", card.status.name)
         is Card.Recording -> JSONObject().put("type", "recording").put("id", card.id)
             .put("names", JSONArray(card.names)).put("status", card.status.name)
-        is Card.Proposal -> encode(card.change).put("id", card.id).put("status", card.status.name)
+        is Card.Proposal -> encode(card.change).put("id", card.id).put("status", card.status.name).put("reason", card.reason)
+            .put("calendar", JSONArray(card.calendar.map { JSONObject().put("before", encode(it.before)).put("after", it.after?.let(::encode)) }))
     }
+
+    private fun encode(e: Entry): JSONObject = JSONObject().put("id", e.id).put("title", e.title).put("start", "${e.start}").put("end", "${e.end}")
+        .put("allDay", e.allDay).put("place", e.place).put("reminder", e.reminder).put("alert", e.alertMinutes)
+
+    private fun entry(o: JSONObject) = Entry(
+        o.getLong("id"), o.getString("title"), LocalDateTime.parse(o.getString("start")), LocalDateTime.parse(o.getString("end")),
+        o.getBoolean("allDay"), o.getString("place"), reminder = o.getBoolean("reminder"), alertMinutes = if (o.has("alert")) o.getInt("alert") else null,
+    )
 
     private fun encode(change: Change): JSONObject {
         val json = JSONObject().put("note", change.noteId).put("title", change.noteTitle)
@@ -55,6 +68,7 @@ object CardJson {
             })
             is Change.RenameNote -> json.put("type", "rename").put("new", change.newTitle)
             is Change.RewriteInstructions -> json.put("type", "rules").put("old", change.old).put("new", change.new)
+            is Change.EventOnly -> json.put("type", "event").put("event", change.event)
             is Change.DeleteNote -> json.put("type", "note").put("body", change.body)
         }
     }
@@ -91,7 +105,7 @@ object CardJson {
         val note = o.getLong("note")
         val title = o.getString("title")
         val change = when (val type = o.getString("type")) {
-            "added" -> return Card.Added(id, note, title, o.getString("text"), o.getBoolean("created"), o.getBoolean("undone"))
+            "added" -> return Card.Added(id, note, title, o.getString("text"), o.getBoolean("created"), o.getBoolean("undone"), o.optJSONObject("entry")?.let(::entry))
             "duplicate" -> return Card.Duplicate(id, note, title, o.getString("text"), ProposalStatus.valueOf(o.getString("status")))
             "similar" -> return Card.Similar(
                 id, note, title, LineRef(o.getInt("line"), o.getString("old")), o.getLong("newNote"), o.getString("new"),
@@ -103,9 +117,17 @@ object CardJson {
             })
             "rules" -> Change.RewriteInstructions(o.getString("old"), o.getString("new"))
             "rename" -> Change.RenameNote(note, title, o.getString("new"))
+            "event" -> Change.EventOnly(o.getLong("event"), title)
             "note" -> Change.DeleteNote(note, title, o.getString("body"))
             else -> error("Unknown card type $type")
         }
-        return Card.Proposal(id, change, ProposalStatus.valueOf(o.getString("status")))
+        val calendar = o.optJSONArray("calendar") ?: JSONArray()
+        return Card.Proposal(
+            id, change, ProposalStatus.valueOf(o.getString("status")),
+            (0 until calendar.length()).map { i ->
+                calendar.getJSONObject(i).let { EntryChange(entry(it.getJSONObject("before")), it.optJSONObject("after")?.let(::entry)) }
+            },
+            o.optString("reason"),
+        )
     }
 }

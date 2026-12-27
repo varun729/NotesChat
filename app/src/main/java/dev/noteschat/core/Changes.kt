@@ -32,16 +32,27 @@ sealed interface Change {
         val body: String,
     ) : Change
 
+    /** Only the calendar changes, because no line in a note belongs to entry [event]. */
+    data class EventOnly(val event: Long, override val noteTitle: String) : Change {
+        override val noteId get() = NO_NOTE
+    }
+
     /** A new wording of all the user's instructions. */
     data class RewriteInstructions(val old: String, val new: String) : Change {
         override val noteId get() = WithInstructions.ID
         override val noteTitle get() = WithInstructions.TITLE
     }
+
+    companion object {
+        const val NO_NOTE = -1L
+    }
 }
+
+/** What happens to a calendar entry together with a [Change] to a note. Without [after], the entry is removed. */
+data class EntryChange(val before: Entry, val after: Entry?)
 
 enum class ProposalStatus { PENDING, APPLIED, DECLINED, OUTDATED }
 
-/** Something shown under an assistant message. */
 /** One note taking in others. [mark] tells whether any of them has changed since the plan was made. */
 data class PlannedGroup(
     val keep: Long,
@@ -52,6 +63,7 @@ data class PlannedGroup(
     val chosen: Boolean = true,
 )
 
+/** Something shown under an assistant message. */
 sealed interface Card {
     val id: String
 
@@ -63,6 +75,8 @@ sealed interface Card {
         val text: String,
         val createdNote: Boolean,
         val undone: Boolean = false,
+        /** The calendar entry that was made with it. */
+        val entry: Entry? = null,
     ) : Card
 
     /** A change that waits for the user. */
@@ -70,6 +84,10 @@ sealed interface Card {
         override val id: String,
         val change: Change,
         val status: ProposalStatus = ProposalStatus.PENDING,
+        /** Done together with [change], or neither is. */
+        val calendar: List<EntryChange> = emptyList(),
+        /** Why the app suggests this by itself. */
+        val reason: String = "",
     ) : Card
 
     /**
@@ -115,10 +133,50 @@ sealed interface Card {
 }
 
 /** The only code that edits or deletes. Call it only in response to the user confirming. */
-class ChangeApplier(private val notes: EditableNotes) {
+class ChangeApplier(private val notes: EditableNotes, private val agenda: EditableAgenda? = null, private val links: EventLinks? = null) {
+
+    /** Changes the note and the calendar, or neither. Returns false if either is not as the user was shown. */
+    fun apply(card: Card.Proposal): Boolean {
+        if (card.calendar.isEmpty()) return apply(card.change).also { if (it) follow(card.change) }
+        val calendar = agenda ?: return false
+        if (card.calendar.any { calendar.get(it.before.id)?.sameAs(it.before) != true }) return false
+        val done = mutableListOf<EntryChange>()
+        val all = card.calendar.all { c ->
+            (if (c.after == null) calendar.remove(c.before) else calendar.change(c.before, c.after)).also { if (it) done += c }
+        }
+        if (!all || !apply(card.change)) {
+            done.forEach { c ->
+                if (c.after != null) calendar.change(c.after, c.before)
+                else calendar.add(c.before)?.let { relink(c.before.id, it.id) }
+            }
+            return false
+        }
+        val line = (card.change as? Change.ReplaceLine)?.new
+        for (c in card.calendar) {
+            val link = links?.all()?.find { it.event == c.before.id } ?: continue
+            links.remove(link.event)
+            if (c.after != null) links.put(link.copy(line = line ?: link.line, title = c.after.title, start = c.after.start))
+        }
+        return true
+    }
+
+    private fun relink(old: Long, new: Long) {
+        val link = links?.all()?.find { it.event == old } ?: return
+        links.remove(old)
+        links.put(link.copy(event = new))
+    }
+
+    /** Keeps the link between a line and its entry when only the line was changed. */
+    private fun follow(change: Change) {
+        if (change !is Change.ReplaceLine) return
+        val link = links?.all()?.find { it.line == change.old.text } ?: return
+        links.remove(link.event)
+        if (EventLine.hasEntry(change.new)) links.put(link.copy(line = change.new, start = agenda?.get(link.event)?.start ?: link.start))
+    }
 
     /** Returns false if the note no longer contains what the user was shown. */
     fun apply(change: Change): Boolean {
+        if (change is Change.EventOnly) return true
         val note = notes.get(change.noteId) ?: return false
         return when (change) {
             is Change.ReplaceLine -> {
@@ -134,6 +192,7 @@ class ChangeApplier(private val notes: EditableNotes) {
                 val kept = lines.filterIndexed { i, _ -> i !in at }
                 notes.replaceIfUnchanged(note, note.title, kept.joinToString("\n"))
             }
+            is Change.EventOnly -> true
             is Change.RewriteInstructions ->
                 note.body == change.old && notes.replaceIfUnchanged(note, note.title, change.new)
             is Change.RenameNote ->
@@ -147,6 +206,20 @@ class ChangeApplier(private val notes: EditableNotes) {
 
     /** Takes back an addition, only while the added text can still be identified exactly. */
     fun undo(card: Card.Added): Boolean {
+        val entry = card.entry ?: return undoText(card)
+        val calendar = agenda ?: return false
+        // If the user has deleted the entry already, only the line is left to take back.
+        val there = calendar.get(entry.id) != null
+        if (there && !calendar.remove(entry)) return false
+        if (!undoText(card)) {
+            if (there) calendar.add(entry)?.let { relink(entry.id, it.id) }
+            return false
+        }
+        links?.remove(entry.id)
+        return true
+    }
+
+    private fun undoText(card: Card.Added): Boolean {
         val note = notes.get(card.noteId) ?: return false
         if (card.createdNote && note.body == card.text) return notes.deleteIfUnchanged(note)
         val lines = note.lines

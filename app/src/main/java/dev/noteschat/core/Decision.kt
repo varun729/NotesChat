@@ -14,14 +14,15 @@ enum class Kind(
     val status: String,
     val blocked: Set<String> = emptySet(),
 ) {
-    SAVE("save", "new information to save.", "Saving…", setOf("add_instruction", "rewrite_instructions", "delete_lines", "delete_note")),
+    SAVE("save", "new information to save.", "Saving…", setOf("add_instruction", "rewrite_instructions", "delete_lines", "delete_note", "change_event", "cancel_event")),
     QUESTION("question", "a question. Answer it from the notes and save nothing.", "Looking in your notes…",
-        setOf("create_note", "append_to_note", "add_instruction", "rewrite_instructions", "replace_line", "rename_note", "delete_lines", "delete_note")),
+        setOf("create_note", "append_to_note", "add_instruction", "rewrite_instructions", "replace_line", "rename_note", "delete_lines", "delete_note",
+            "save_event", "change_event", "cancel_event")),
     CHANGE("change", "a change to something already saved. If it also has something new, save that part. If no note has it, save it as new information.", "Finding what to change…"),
     DELETE("delete", "a request to remove something saved. If it also has something new, save that part.", "Finding what to delete…",
         setOf("add_instruction", "rewrite_instructions")),
     RULE("rule", "about your lasting instructions, in note 0. Save nothing in other notes.", "Updating your instructions…",
-        setOf("create_note", "rename_note")),
+        setOf("create_note", "rename_note", "save_event", "change_event", "cancel_event")),
     CHAT("chat", "small talk. Just reply, and save nothing. If it answers your last question, do what was asked for instead.", "Thinking…"),
 
     /** More than one of these, or unclear. Nothing is blocked. */
