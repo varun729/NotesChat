@@ -89,8 +89,10 @@ class AgendaTest {
         assertTrue(agenda.map.isEmpty() && notes.all().isEmpty())
         for ((message, date) in listOf(
             "Dentist Tuesday at 4" to "2026-12-29", "next Tuesday" to "2027-01-05", "kal 5 baje" to "2026-12-26", "parson" to "2026-12-27", "Tuesday 29 December" to "2026-12-29",
-            "from 5 Jan to 8 Jan" to "2027-01-05", "tomorrow prepare for Tuesday's demo" to "2026-12-26", "Tuesday 30 December" to "2026-12-30", "may 5 people come" to "2026-12-26",
-        )) if (message != "may 5 people come") assertNull(message, DateCheck.problem(LocalDate.parse(date), message, today))
+            "from 5 Jan to 8 Jan" to "2027-01-05", "tomorrow prepare for Tuesday's demo" to "2026-12-26", "Tuesday 30 December" to "2026-12-30", "exam on Friday, remind me a day before" to "2026-12-31",
+            "Dentist on Tuesday and exam on 5 January" to "2026-12-29", "call Mark 5 pm" to "2026-12-25", "meeting in Marathahalli 5 pm" to "2026-12-25",
+            "5 बजे निकलना है" to "2026-12-25", "maybe 10 people come today" to "2026-12-25", "dinner in Mar 5 pm" to "2026-12-25",
+        )) assertNull(message, DateCheck.problem(LocalDate.parse(date), message, today))
     }
 
     @Test fun `four means the afternoon unless the user says otherwise`() {
@@ -240,6 +242,163 @@ class AgendaTest {
         assertTrue(Drift.find(agenda, links, notes, now, emptyList()).isEmpty())
         assertTrue(links.map.isEmpty())
         assertEquals(1, agenda.map.size)
+    }
+
+    // Found in the review
+
+    private fun turn(message: String, model: ChatModel): String = runBlocking {
+        Agent(model, WithInstructions(notes, object : InstructionStore { override var text = "" }), agenda = agenda, links = links) { "save" }
+            .run(message, now, emptyList(), emptyList(), { "c${id++}" }, onCard = { cards += it }, onText = {})
+    }
+
+    private class Broken(private val first: ModelReply?) : ChatModel {
+        override suspend fun sendUser(text: String, onText: (String) -> Unit) = first ?: error("no memory")
+        override suspend fun sendToolResults(results: List<ToolResult>, onText: (String) -> Unit): ModelReply = error("no memory")
+    }
+
+    @Test fun `a message is not lost when the model fails or gives up`() {
+        val message = "remind me at 6 to call Ravi"
+        val asNote = ModelReply("", listOf(ToolRequest("create_note", mapOf("title" to "Ravi", "text" to "call Ravi"))))
+        for (model in listOf(Broken(null), Broken(asNote), ScriptedModel(asNote, ModelReply("Sorry.", emptyList())))) {
+            notes.map.clear()
+            val answer = turn(message, model)
+            assertEquals(message, notes.all().single().body)
+            assertTrue(answer, Agent.NO_ENTRY in answer)
+        }
+    }
+
+    @Test fun `a long message keeps all its text below the event`() {
+        val message = "School trip on Tuesday at 9.\n" + (1..9).joinToString("\n") { "Bring item $it" }
+        save(message, "text" to "\$MESSAGE", "title" to "School trip", "date" to "2026-12-29", "time" to "09:00")
+        val body = notes.all().single().body
+        assertEquals("School trip (Tue 29 Dec 2026, 9:00 am, calendar entry created)\n$message", body)
+        assertTrue(applier().undo(cards.single() as Card.Added))
+        assertTrue(notes.all().isEmpty() && agenda.map.isEmpty())
+        save("Dentist Tuesday at 4", "text" to "\$MESSAGE", "title" to "Dentist", "date" to "2026-12-29", "time" to "16:00")
+        assertEquals(dentistLine, notes.all().single().body)
+    }
+
+    @Test fun `a failure halfway leaves the very same entry and note`() {
+        dentist()
+        val entry = agenda.map.values.single()
+        tools("cancel").run("cancel_event", mapOf("event_id" to entry.id))
+        val cancel = proposal()
+        // The note changed: the calendar must not even be touched, because a restored entry would be a new one.
+        val body = notes.map[1]!!
+        notes.map[1] = body.copy(body = "$dentistLine, bring X-rays")
+        assertFalse(applier().apply(cancel))
+        assertEquals(entry, agenda.map[entry.id])
+        notes.map[1] = body
+        // The calendar app fails, by answer or by exception: the note goes back.
+        for (broken in listOf(object : EditableAgenda by agenda { override fun remove(before: Entry) = false },
+            object : EditableAgenda by agenda { override fun remove(before: Entry): Boolean = throw SecurityException() })) {
+            val applier = ChangeApplier(notes, broken, links)
+            assertFalse(applier.apply(cancel))
+            assertFalse(applier.undo(cards.first() as Card.Added))
+            assertEquals(dentistLine, notes.all().single().body)
+        }
+        assertTrue(applier().apply(cancel))
+    }
+
+    @Test fun `a doubted date is accepted when the model insists`() {
+        val tools = tools("movie on Tuesday", Kind.SAVE)
+        val call = mapOf("text" to "movie", "title" to "Movie", "date" to "2026-12-30", "time" to "19:00")
+        assertNotNull(tools.run("save_event", call)["error"])
+        assertNull(tools.run("save_event", call)["error"])
+    }
+
+    @Test fun `only real repeating words count`() {
+        for (text in listOf("piano every Saturday", "har somwar ko gym", "take it daily", "हर दिन दवा", "every other day", "yoga on Sundays", "roz subah"))
+            assertTrue(text, DateCheck.repeats(text))
+        for (text in listOf("कल दोपहर 2 बजे डॉक्टर", "शहर जाना है", "send the monthly report on Friday", "a gift for each kid tomorrow", "call every guest tomorrow", "weekly sync Monday at 10"))
+            assertFalse(text, DateCheck.repeats(text))
+    }
+
+    @Test fun `moving and cancelling an entry without a line are two cards`() {
+        val lunch = agenda.seed("Lunch", "2026-12-28T13:00")
+        val tools = NoteTools(notes, "x", today, listOf(Change.EventOnly(lunch.id, "Lunch")), { "c${id++}" }, agenda = agenda, links = links, now = now) { cards += it }
+        repeat(2) { tools.run("change_event", mapOf("event_id" to lunch.id, "time" to "14:00")) }
+        tools.run("cancel_event", mapOf("event_id" to lunch.id))
+        assertEquals(2, cards.size)
+    }
+
+    @Test fun `a line with an entry is never offered for replacing`() {
+        dentist()
+        cards.clear()
+        tools("Dentist Tuesday at 4, ask fees").run("append_to_note", mapOf("note_id" to 1, "text" to "Dentist Tuesday at 4 (Tue 29 Dec 2026)"))
+        tools("x").run("append_to_note", mapOf("note_id" to 1, "text" to "Dentist Tuesday at 4 (Tue 29 Dec 2026)"))
+        assertTrue(cards.none { it is Card.Similar && EventLine.hasEntry(it.old.text) })
+    }
+
+    @Test fun `something new about a known event goes in the note, without a second entry`() {
+        dentist()
+        save("Dentist Tuesday at 4, carry the X-rays", "text" to "Dentist Tuesday at 4, carry the X-rays", "title" to "Dentist", "date" to "2026-12-29", "time" to "16:00")
+        assertEquals(1, agenda.map.size)
+        assertTrue("carry the X-rays" in notes.all().single().body)
+        assertTrue(applier().undo(cards.last() as Card.Added))
+        assertEquals(1, agenda.map.size)
+        assertEquals(dentistLine, notes.all().single().body)
+    }
+
+    @Test fun `end times`() {
+        fun end(from: String, to: String): LocalDateTime {
+            agenda.map.clear()
+            save("party tomorrow", "text" to "Party", "title" to "Party", "date" to "2026-12-26", "time" to from, "end_time" to to)
+            return agenda.map.values.single().end
+        }
+        assertEquals(LocalDateTime.of(2026, 12, 27, 2, 0), end("22:00", "02:00"))
+        assertEquals(LocalDateTime.of(2026, 12, 26, 18, 0), end("09:00", "06:00"))
+        assertEquals(LocalDateTime.of(2026, 12, 26, 11, 0), end("10:00", "11:00"))
+        assertEquals(LocalDateTime.of(2026, 12, 26, 18, 30), end("17:00", "18:30"))
+        assertEquals(LocalTime.of(19, 0), DateCheck.parseTime("7:00 PM"))
+        assertEquals(LocalTime.of(0, 15), DateCheck.parseTime("12:15 am"))
+        assertNull(DateCheck.parseTime("25:00"))
+    }
+
+    @Test fun `an alert that would be too late is not promised`() {
+        save("sports day tomorrow", "text" to "Sports day", "title" to "Sports day", "date" to "2026-12-26")
+        save("fair on Sunday", "text" to "Fair", "title" to "Fair", "date" to "2026-12-27")
+        save("holiday today", "text" to "Holiday", "title" to "Holiday", "date" to "2026-12-25")
+        assertEquals(listOf(360, 900, null), agenda.map.values.map { it.alertMinutes })
+    }
+
+    @Test fun `a cut calendar says so`() {
+        repeat(12) { agenda.seed("Meeting $it", "2026-12-28T0${8 + it / 6}:${10 + it % 6}") }
+        agenda.seed("Lunch", "2027-01-01T13:00")
+        val model = ScriptedModel(ModelReply("Okay.", emptyList()))
+        runBlocking { Agent(model, notes, agenda = agenda, links = links) { "question" }.run("free on 1 January?", now, emptyList(), emptyList(), { "c" }, onCard = {}, onText = {}) }
+        assertTrue(model.prompts.first(), "only until Mon 2026-12-28. There is more" in model.prompts.first())
+    }
+
+    @Test fun `flying to another time zone changes nothing`() {
+        val zone = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Kolkata"))
+            val at = LocalDateTime.of(2026, 12, 29, 16, 0)
+            val stored = Entry.store(at, day = false)
+            val day = Entry.store(at.toLocalDate().atStartOfDay(), day = true)
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Tokyo"))
+            assertEquals(at.plusMinutes(210), Entry.restore(stored))
+            assertEquals(at.toLocalDate().atStartOfDay(), Entry.restore(day))
+            // Entry and link have moved together, only the line still has the old time.
+            dentist()
+            val e = agenda.map.values.single().let { it.copy(start = it.start.plusMinutes(210), end = it.end.plusMinutes(210)) }
+            agenda.map[e.id] = e
+            links.map[e.id] = links.map[e.id]!!.copy(start = e.start)
+            assertTrue(Drift.find(agenda, links, notes, now, emptyList()).isEmpty())
+        } finally {
+            java.util.TimeZone.setDefault(zone)
+        }
+    }
+
+    @Test fun `a calendar that can't be read does not stop saving`() {
+        val failing = object : EditableAgenda by agenda {
+            override fun between(from: LocalDateTime, to: LocalDateTime): List<Entry> = throw SecurityException()
+            override fun add(entry: Entry): Entry? = throw SecurityException()
+        }
+        val tools = NoteTools(notes, "Dentist Tuesday at 4", today, emptyList(), { "c" }, agenda = failing, links = links, now = now) { cards += it }
+        tools.run("save_event", mapOf("text" to "Dentist Tuesday at 4", "title" to "Dentist", "date" to "2026-12-29", "time" to "16:00"))
+        assertTrue("Dentist Tuesday at 4" in notes.all().single().body && tools.calendarFailed)
     }
 
     @Test fun `the model gets the dates and the calendar with its second step, if there is one`() {

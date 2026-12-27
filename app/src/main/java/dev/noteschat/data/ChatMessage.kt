@@ -8,7 +8,6 @@ import dev.noteschat.core.EntryChange
 import dev.noteschat.core.LineRef
 import dev.noteschat.core.PlannedGroup
 import dev.noteschat.core.ProposalStatus
-import java.time.LocalDateTime
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -50,11 +49,11 @@ object CardJson {
             .put("calendar", JSONArray(card.calendar.map { JSONObject().put("before", encode(it.before)).put("after", it.after?.let(::encode)) }))
     }
 
-    private fun encode(e: Entry): JSONObject = JSONObject().put("id", e.id).put("title", e.title).put("start", "${e.start}").put("end", "${e.end}")
+    private fun encode(e: Entry): JSONObject = JSONObject().put("id", e.id).put("title", e.title).put("start", Entry.store(e.start, e.allDay)).put("end", Entry.store(e.end, e.allDay))
         .put("allDay", e.allDay).put("place", e.place).put("reminder", e.reminder).put("alert", e.alertMinutes)
 
     private fun entry(o: JSONObject) = Entry(
-        o.getLong("id"), o.getString("title"), LocalDateTime.parse(o.getString("start")), LocalDateTime.parse(o.getString("end")),
+        o.getLong("id"), o.getString("title"), Entry.restore(o.getString("start")), Entry.restore(o.getString("end")),
         o.getBoolean("allDay"), o.getString("place"), reminder = o.getBoolean("reminder"), alertMinutes = if (o.has("alert")) o.getInt("alert") else null,
     )
 

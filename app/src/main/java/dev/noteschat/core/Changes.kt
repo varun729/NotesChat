@@ -135,19 +135,27 @@ sealed interface Card {
 /** The only code that edits or deletes. Call it only in response to the user confirming. */
 class ChangeApplier(private val notes: EditableNotes, private val agenda: EditableAgenda? = null, private val links: EventLinks? = null) {
 
-    /** Changes the note and the calendar, or neither. Returns false if either is not as the user was shown. */
+    /**
+     * Changes the note and the calendar, or neither. Returns false if either is not as the user was shown.
+     * The note goes first, because it can be put back exactly. A removed calendar entry can't: it would get a new number.
+     */
     fun apply(card: Card.Proposal): Boolean {
         if (card.calendar.isEmpty()) return apply(card.change).also { if (it) follow(card.change) }
         val calendar = agenda ?: return false
-        if (card.calendar.any { calendar.get(it.before.id)?.sameAs(it.before) != true }) return false
+        if (card.calendar.any { calendar.get(it.before.id)?.let { now -> now.own && !now.repeats && now.sameAs(it.before) } != true }) return false
+        val before = if (card.change is Change.EventOnly) null else notes.get(card.change.noteId) ?: return false
+        if (!apply(card.change)) return false
         val done = mutableListOf<EntryChange>()
         val all = card.calendar.all { c ->
-            (if (c.after == null) calendar.remove(c.before) else calendar.change(c.before, c.after)).also { if (it) done += c }
+            attempt { if (c.after == null) calendar.remove(c.before) else calendar.change(c.before, c.after) }.also { if (it) done += c }
         }
-        if (!all || !apply(card.change)) {
+        if (!all) {
+            before?.let(::putBack)
             done.forEach { c ->
-                if (c.after != null) calendar.change(c.after, c.before)
-                else calendar.add(c.before)?.let { relink(c.before.id, it.id) }
+                attempt {
+                    if (c.after != null) calendar.change(c.after, c.before)
+                    else calendar.add(c.before)?.let { relink(c.before.id, it.id) } != null
+                }
             }
             return false
         }
@@ -158,6 +166,18 @@ class ChangeApplier(private val notes: EditableNotes, private val agenda: Editab
             if (c.after != null) links.put(link.copy(line = line ?: link.line, title = c.after.title, start = c.after.start))
         }
         return true
+    }
+
+    /** The calendar belongs to another app, which can fail in its own ways. */
+    private fun attempt(step: () -> Boolean): Boolean = try {
+        step()
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    private fun putBack(before: Note) {
+        val now = notes.get(before.id)
+        if (now == null) notes.create(before.title, before.body) else notes.replaceIfUnchanged(now, before.title, before.body)
     }
 
     private fun relink(old: Long, new: Long) {
@@ -209,10 +229,12 @@ class ChangeApplier(private val notes: EditableNotes, private val agenda: Editab
         val entry = card.entry ?: return undoText(card)
         val calendar = agenda ?: return false
         // If the user has deleted the entry already, only the line is left to take back.
-        val there = calendar.get(entry.id) != null
-        if (there && !calendar.remove(entry)) return false
-        if (!undoText(card)) {
-            if (there) calendar.add(entry)?.let { relink(entry.id, it.id) }
+        val there = calendar.get(entry.id)
+        if (there != null && !(there.own && !there.repeats && there.sameAs(entry))) return false
+        val before = notes.get(card.noteId) ?: return false
+        if (!undoText(card)) return false
+        if (there != null && !attempt { calendar.remove(entry) }) {
+            putBack(before)
             return false
         }
         links?.remove(entry.id)

@@ -27,6 +27,10 @@ data class Entry(
     /** Whether this is still what the user was shown. */
     fun sameAs(other: Entry) = title == other.title && start == other.start && end == other.end && allDay == other.allDay
 
+    /** When it ends, if that is worth saying, such as "5:30 pm". */
+    val endText: String? get() = if (allDay || reminder) null else
+        end.format(CLOCK).lowercase() + if (java.time.Duration.between(start, end) >= java.time.Duration.ofDays(1)) " on ${end.format(DAY)}" else ""
+
     /** For the user, such as "Tue 29 Dec 2026, 4:00 pm". */
     val whenText: String get() = start.format(DAY) + if (allDay) "" else ", " + start.format(CLOCK).lowercase()
 
@@ -40,6 +44,14 @@ data class Entry(
         ).joinToString("; ").let { if (it.isEmpty()) "" else " ($it)" }
 
     companion object {
+        /** A time as a moment, so that it still means the same after the phone's time zone changes. A whole day has no zone. */
+        fun store(time: LocalDateTime, day: Boolean): String =
+            if (day) "$time" else "${time.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()}"
+
+        fun restore(text: String): LocalDateTime =
+            if ('T' in text) LocalDateTime.parse(text)
+            else LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(text.toLong()), java.time.ZoneId.systemDefault())
+
         const val NAME = "Notes Chat"
         const val DONE = "✓ "
         private val DAY = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH)
@@ -107,11 +119,12 @@ object Drift {
             if (found.size == MOST) break
             val place = EventLine.find(link, notes)
             if (place == null) {
-                links.remove(link.event) // The user has rewritten the line, so it goes its own way.
+                // The user has rewritten the line, so it goes its own way. If the whole note is missing, it may come back.
+                if (notes.get(link.note) != null) links.remove(link.event)
                 continue
             }
             val (note, line) = place
-            var entry = agenda.get(link.event)
+            var entry = agenda.get(link.event)?.takeIf { it.own }
             if (entry == null) {
                 entry = agenda.between(link.start, link.start.plusMinutes(1)).find { it.own && it.title == link.title && it.start == link.start }
                 if (entry != null) {
@@ -119,6 +132,8 @@ object Drift {
                     links.put(link.copy(event = entry.id))
                 }
             }
+            // Compared by time, not by text: after a change of time zone the text differs, but nothing has moved.
+            if (entry != null && entry.start == link.start) continue
             val new = if (entry == null) EventLine.withoutEntry(line.text) else EventLine.of(line.text, entry)
             if (new == line.text) continue
             val change = Change.ReplaceLine(note.id, note.title, line, new)
@@ -133,22 +148,39 @@ object Drift {
  * they name a single day, so that there is no doubt which one is meant.
  */
 object DateCheck {
+    // Kotlin's \b does not know Hindi letters, so "दोपहर" would contain "हर" and "निकलना" would contain "कल".
+    private const val FROM = "(?<![\\p{L}\\p{M}\\d])"
+    private const val TO = "(?![\\p{L}\\p{M}])"
+    private fun words(any: String) = Regex("(?i)$FROM(?:$any)$TO")
+
     private val relative = listOf(
-        Regex("(?i)\\bday after tomorrow\\b|\\bparso[n]?\\b|परसों") to 2L,
-        Regex("(?i)\\btomorrow\\b|\\bkal\\b|कल") to 1L,
-        Regex("(?i)\\btoday\\b|\\btonight\\b|\\baaj\\b|आज") to 0L,
+        words("day after tomorrow|parson?|परसों") to 2L,
+        words("tomorrow|kal|कल") to 1L,
+        words("today|tonight|aaj|आज") to 0L,
     )
+    private const val HINDI_DAYS = "(?:som|mangal|budh|guru|shukra?|shani|ravi)[vw]aa?r|itwaa?r|(?:सोम|मंगल|बुध|गुरु|शुक्र|शनि|रवि)वार|इतवार"
+    private const val DAYS = "(?:mon|tues|wednes|thurs|fri|satur|sun)day|$HINDI_DAYS"
     private val weekdays = mapOf(
         DayOfWeek.MONDAY to "monday|som[vw]aa?r|सोमवार", DayOfWeek.TUESDAY to "tuesday|mangal[vw]aa?r|मंगलवार",
         DayOfWeek.WEDNESDAY to "wednesday|budh[vw]aa?r|बुधवार", DayOfWeek.THURSDAY to "thursday|guru[vw]aa?r|गुरुवार",
         DayOfWeek.FRIDAY to "friday|shukra?[vw]aa?r|शुक्रवार", DayOfWeek.SATURDAY to "saturday|shani[vw]aa?r|शनिवार",
         DayOfWeek.SUNDAY to "sunday|ravi[vw]aa?r|itwaa?r|रविवार|इतवार",
-    ).mapValues { Regex("(?i)(?<![\\p{L}])(${it.value})(?![\\p{L}\\p{M}])") }
-    private const val MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
-    private val dayMonth = Regex("(?i)\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?($MONTHS)[a-z]*\\b")
-    private val monthDay = Regex("(?i)\\b($MONTHS)[a-z]* (\\d{1,2})(?:st|nd|rd|th)?\\b(?!:)")
-    private val repeating = Regex("(?i)\\b(every|each|daily|weekly|monthly|har|roz|rozana)\\b|हर |रोज़|रोज")
-    private val early = Regex("(?i)\\d ?a\\.?m\\b|\\b(morning|night|midnight|early|subah|raat|tadke|savere)\\b|सुबह|रात")
+    ).mapValues { words(it.value) }
+    private const val MONTHS = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+    private const val NOT_A_TIME = "(?! ?(?:[ap]\\.?m\\b|baje|o'?clock|बजे|[:.]\\d))"
+    private val dayMonth = Regex("(?i)$FROM(\\d{1,2})(?:st|nd|rd|th)? (?:of )?($MONTHS)$TO")
+    private val monthDay = Regex("(?i)$FROM($MONTHS)\\.? (\\d{1,2})(?:st|nd|rd|th)?\\b$NOT_A_TIME")
+    private val repeating = Regex(
+        "(?i)$FROM(?:daily|roz|rozana|(?:every|each|har) (?:other |single |alternate |\\d+(?:st|nd|rd|th)? )?" +
+            "(?:days?|weeks?|months?|years?|hours?|mornings?|evenings?|afternoons?|nights?|weekdays?|weekends?|$DAYS|$MONTHS|" +
+            "din|hafte|mahine|saal|subah|shaa?m|raat)|(?:mon|tues|wednes|thurs|fri|satur|sun)days|" +
+            "रोज़?|रोज़|(?:हर|प्रति) (?:दिन|हफ्ते|हफ़्ते|महीने|साल|सुबह|शाम|रात|$DAYS))$TO",
+    )
+    private val written = Regex("(?i)(\\d{1,2})(?::(\\d{2}))?(?::\\d{2}(?:\\.\\d+)?)? ?([ap]\\.?m\\.?)?")
+    private val early = Regex("(?i)\\d ?a\\.?m\\b|${words("morning|night|midnight|early|subah|raat|tadke|savere|सुबह|रात").pattern}")
+
+    /** "A day before", "by two days": then the day itself is not the one that is named. */
+    private val offset = words("before|after|later|earlier|within|until|till|pehle|baad|days?|weeks?|din|hafte|पहले|बाद|दिन|हफ्ते")
 
     fun repeats(message: String) = repeating.containsMatchIn(message)
 
@@ -158,10 +190,14 @@ object DateCheck {
         null
     }
 
-    fun parseTime(text: String): LocalTime? = try {
-        LocalTime.parse(text.trim().substringAfter('T').let { if (it.indexOf(':') == 1) "0$it" else it }.take(5))
-    } catch (_: DateTimeParseException) {
-        null
+    fun parseTime(text: String): LocalTime? {
+        val (hour, minute, half) = written.matchEntire(text.trim().substringAfter('T'))?.destructured ?: return null
+        val h = hour.toInt()
+        return try {
+            LocalTime.of(if (half.isEmpty()) h else h % 12 + (if (half.startsWith("p", ignoreCase = true)) 12 else 0), minute.ifEmpty { "0" }.toInt())
+        } catch (_: java.time.DateTimeException) {
+            null
+        }
     }
 
     /** "At 4" means the afternoon unless the user says otherwise. */
@@ -172,23 +208,31 @@ object DateCheck {
 
     /** What is wrong with [date], for the model, or null. */
     fun problem(date: LocalDate, message: String, today: LocalDate): String? {
+        class Named(val at: IntRange, val shown: String, val fits: (LocalDate) -> Boolean)
         var rest = message
-        val named = mutableListOf<Pair<String, (LocalDate) -> Boolean>>()
-        for ((words, days) in relative) {
-            words.findAll(rest).forEach { m -> named += "\"${m.value}\", which is ${today.plusDays(days)}" to { it == today.plusDays(days) } }
-            rest = words.replace(rest, " ")
+        val named = mutableListOf<Named>()
+        fun take(words: Regex, name: (MatchResult) -> Named) {
+            words.findAll(rest).forEach { named += name(it) }
+            rest = words.replace(rest) { " ".repeat(it.value.length) }
         }
-        for ((day, words) in weekdays) words.findAll(rest).forEach { m -> named += "\"${m.value}\"" to { it.dayOfWeek == day } }
-        fun onDay(day: String, month: String, shown: String) {
-            val m = Month.entries.first { it.name.startsWith(month.take(3).uppercase()) }
-            named += "\"$shown\"" to { it.month == m && it.dayOfMonth == day.toInt() }
+        for ((words, days) in relative) take(words) { m ->
+            Named(m.range, "\"${m.value}\", which is ${today.plusDays(days)}") { it == today.plusDays(days) }
         }
-        dayMonth.findAll(rest).forEach { onDay(it.groupValues[1], it.groupValues[2], it.value) }
-        monthDay.findAll(dayMonth.replace(rest, " ")).forEach { onDay(it.groupValues[2], it.groupValues[1], it.value) }
-        // "Tuesday 29 December" names one day twice, so both have to fit. Two different days can't be told apart.
-        if (named.size !in 1..2 || (0L..400L).none { days -> named.all { it.second(today.plusDays(days)) } }) return null
-        return named.firstOrNull { !it.second(date) }
-            ?.let { "$date is a ${date.dayOfWeek.name.lowercase().replaceFirstChar(Char::uppercase)}, but the user said ${it.first}. Work the date out again" }
+        if (offset.containsMatchIn(rest)) return null
+        for ((day, words) in weekdays) take(words) { m -> Named(m.range, "\"${m.value}\"") { it.dayOfWeek == day } }
+        fun onDay(m: MatchResult, day: String, month: String): Named {
+            val name = Month.entries.first { it.name.startsWith(month.take(3).uppercase()) }
+            return Named(m.range, "\"${m.value}\"") { it.month == name && it.dayOfMonth == day.toInt() }
+        }
+        take(dayMonth) { onDay(it, it.groupValues[1], it.groupValues[2]) }
+        take(monthDay) { onDay(it, it.groupValues[2], it.groupValues[1]) }
+        named.sortBy { it.at.first }
+        // "Tuesday, 29 December" names one day twice, so both have to fit. Two different days can't be told apart.
+        val one = named.size == 1 || named.size == 2 &&
+            message.substring(named[0].at.last + 1, named[1].at.first).matches(Regex("(?i)[\\s,(]*(?:the |on |ko )?"))
+        if (!one || (0L..400L).none { days -> named.all { it.fits(today.plusDays(days)) } }) return null
+        return named.firstOrNull { !it.fits(date) }
+            ?.let { "$date is a ${date.dayOfWeek.name.lowercase().replaceFirstChar(Char::uppercase)}, but the user said ${it.shown}. Work the date out again. If it is right, call the tool again with the same date" }
     }
 
     /** Whether the text names a day at all. */

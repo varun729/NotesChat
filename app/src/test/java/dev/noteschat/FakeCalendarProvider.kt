@@ -13,7 +13,7 @@ class FakeCalendarProvider : ContentProvider() {
         execSQL("CREATE TABLE calendars (_id INTEGER PRIMARY KEY, calendar_displayName TEXT, account_name TEXT, account_type TEXT, calendar_access_level INTEGER, visible INTEGER)")
         execSQL(
             "CREATE TABLE raw (_id INTEGER PRIMARY KEY, calendar_id INTEGER, title TEXT, dtstart INTEGER, dtend INTEGER, allDay INTEGER, eventLocation TEXT, " +
-                "rrule TEXT, rdate TEXT, availability INTEGER, eventTimezone TEXT, deleted INTEGER DEFAULT 0)",
+                "rrule TEXT, rdate TEXT, availability INTEGER, original_id INTEGER, original_sync_id TEXT, eventTimezone TEXT, deleted INTEGER DEFAULT 0)",
         )
         execSQL("CREATE TABLE reminders (_id INTEGER PRIMARY KEY, event_id INTEGER, minutes INTEGER, method INTEGER)")
         execSQL("CREATE VIEW events AS SELECT raw.*, calendar_displayName, visible FROM raw JOIN calendars ON calendars._id = calendar_id")

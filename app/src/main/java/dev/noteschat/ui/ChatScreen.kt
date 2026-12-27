@@ -473,13 +473,13 @@ private fun AddedCard(card: Card.Added, onOpen: () -> Unit, onUndo: () -> Unit) 
 @Composable
 private fun EntryText(entry: Entry) {
     val alert = when {
-        entry.alertMinutes == null -> ""
-        entry.allDay -> ". Alert the day before at 9:00 am"
+        entry.alertMinutes == null -> ". No alert"
+        entry.allDay -> if (entry.alertMinutes == 6 * 60) ". Alert the day before at 6:00 pm" else ". Alert the day before at 9:00 am"
         entry.alertMinutes == 0 -> ". Alert at that time"
         else -> ". Alert ${entry.alertMinutes} minutes before"
     }
     Text(
-        "${entry.title}: ${entry.whenText}$alert",
+        "${entry.title}: ${entry.whenText}${entry.endText?.let { " to $it" }.orEmpty()}$alert",
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodySmall,
     )

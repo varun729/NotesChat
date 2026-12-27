@@ -63,7 +63,7 @@ class PhoneCalendarTest {
     @Test fun `an entry comes back as it went in, with its alert`() {
         own()
         val saved = phone.add(dentist)!!
-        assertEquals(dentist.copy(id = saved.id, calendar = "notes chat", alertMinutes = null), phone.get(saved.id))
+        assertEquals(dentist.copy(id = saved.id, calendar = "notes chat"), phone.get(saved.id))
         assertEquals(listOf(30), minutes())
         assertEquals(listOf(saved.id), phone.between(at.toLocalDate().atStartOfDay(), at.toLocalDate().plusDays(1).atStartOfDay()).map { it.id })
         assertTrue(phone.between(at.plusHours(1), at.plusDays(1)).isEmpty())
@@ -106,6 +106,40 @@ class PhoneCalendarTest {
         val review = found.first { it.title == "Review" }
         assertEquals(false to "Work", review.own to review.calendar)
         assertTrue(found.none { phone.remove(it) || phone.change(it, it.copy(title = "x")) })
+    }
+
+    @Test fun `one moved day of a series is not touched`() {
+        own()
+        val saved = phone.add(dentist)!!
+        provider.db.execSQL("UPDATE raw SET original_id = 99")
+        assertTrue(phone.get(saved.id)!!.repeats)
+        assertFalse(phone.remove(saved) || phone.change(saved, saved.copy(title = "x")))
+    }
+
+    @Test fun `an entry without its alert is not kept, and a hidden calendar is noticed`() {
+        own()
+        provider.db.execSQL("DROP TABLE reminders")
+        assertNull(phone.add(dentist))
+        provider.db.rawQuery("SELECT count(*) FROM raw", null).use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
+        assertTrue(phone.own()!!.shown)
+        provider.db.execSQL("UPDATE calendars SET visible = 0")
+        assertFalse(phone.own()!!.shown)
+    }
+
+    @Test fun `the update keeps notes, chat and old cards`() {
+        // As version 0.11 left them.
+        app.getDatabasePath("notes.db").parentFile!!.mkdirs()
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(app.getDatabasePath("notes.db"), null).use { db ->
+            db.execSQL("CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, updated INTEGER NOT NULL)")
+            db.execSQL("INSERT INTO notes VALUES (3, 'Dentist', 'Dr Rao', 5)")
+            db.version = 2
+        }
+        val db = NotesDb(app)
+        assertEquals("Dr Rao", db.get(3)!!.body)
+        assertTrue(db.links.all().isEmpty())
+        val old = """[{"type":"added","id":"a","note":3,"title":"Dentist","text":"Dr Rao","created":true,"undone":false},""" +
+            """{"note":3,"title":"Dentist","type":"rename","new":"Doctor","id":"b","status":"PENDING"}]"""
+        assertEquals(listOf(Card.Added("a", 3, "Dentist", "Dr Rao", true), Card.Proposal("b", Change.RenameNote(3, "Dentist", "Doctor"))), CardJson.decode(old))
     }
 
     @Test fun `cards and links survive a restart`() {

@@ -107,6 +107,17 @@ class NoteTools(
     private var askedForEvent = false
     private var askedAboutPast = false
     private var askedForWords = false
+    private val doubtedDates = mutableSetOf<LocalDate>()
+    private val proposedEvents = mutableSetOf<List<EntryChange>>()
+
+    /** Saves the message as it is, when the model could not. No other rule may stand in the way of that. */
+    fun saveAsIs() {
+        // With a day in it, the user expects an entry, so the reply says that there is none.
+        if (agenda != null && (DateCheck.namesDay(userMessage) || DateCheck.asksReminder(userMessage))) calendarFailed = true
+        create(userMessage.oneLine().split(" ").take(5).joinToString(" "), MESSAGE_TOKEN)
+        failedToWrite = false
+        wrote = true
+    }
 
     fun run(name: String, args: Map<String, Any?>): Map<String, Any?> = try {
         val toInstructions = name == "append_to_note" && args.int("note_id")?.toLong() == WithInstructions.ID
@@ -154,15 +165,23 @@ class NoteTools(
     private fun saveEvent(args: Map<String, Any?>): Map<String, Any?> {
         val calendar = agenda ?: fail("There is no calendar")
         if (DateCheck.repeats(userMessage)) fail("Repeating events are not possible yet. Save it with create_note or append_to_note, and tell the user that it is only in the notes")
-        val words = EventLine.words(args.text("text").oneLine())
         val title = args.text("title").oneLine().take(80)
+        val text = args.text("text").replace(MESSAGE_TOKEN, userMessage).replace("\r\n", "\n").trim()
+        // A long message stays as it is, below a line with the event.
+        val long = text.takeIf { MESSAGE_TOKEN in args.text("text") && ('\n' in it || it.length > 200) }
+        val words = EventLine.words(if (long == null) text.oneLine() else title)
         val remind = args["remind"]?.toString().equals("true", ignoreCase = true) && DateCheck.asksReminder(userMessage)
         val date = date(args) ?: fail("date is missing")
         // At one in the afternoon, "at 6" is this evening.
         val given = time(args, "time")?.let { if (date == today && it.hour in 1..11 && it <= now.toLocalTime() && DateCheck.mayBeEvening(userMessage)) it.plusHours(12) else it }
         // A reminder needs a time to alert at. The card shows which one it got.
-        val time = given ?: if (remind) (if (date == today && now.hour >= 9) now.toLocalTime().withMinute(0).plusHours(1) else LocalTime.of(9, 0)) else null
-        val start = date.atTime(time ?: LocalTime.MIDNIGHT)
+        val nextHour = now.truncatedTo(java.time.temporal.ChronoUnit.HOURS).plusHours(1)
+        val start = when {
+            given != null -> date.atTime(given)
+            !remind -> date.atStartOfDay()
+            else -> if (date == today && now.hour >= 9) nextHour else date.atTime(9, 0)
+        }
+        val time = start.toLocalTime().takeIf { given != null || remind }
         if ((if (time == null) start.plusDays(1) else start) <= now) {
             if (!askedAboutPast) {
                 askedAboutPast = true
@@ -173,44 +192,56 @@ class NoteTools(
         val end = when {
             time == null -> start.plusDays(1)
             remind -> start.plusMinutes(15)
-            else -> time(args, "end_time")?.let { date.atTime(it) }?.let { if (it <= start) it.plusDays(1) else it } ?: start.plusHours(1)
+            else -> args.text("end_time", allowBlank = true).let(DateCheck::parseTime)?.let { endAfter(start, it) } ?: start.plusHours(1)
         }
         val alert = when {
-            time == null -> 15 * 60 // Nine in the morning of the day before.
+            // Nine in the morning of the day before, or six in the evening if that is over.
+            time == null -> listOf(15 * 60, 6 * 60).find { start.minusMinutes(it.toLong()) > now }
             remind -> 0
             else -> java.time.Duration.between(now, start).toMinutes().coerceIn(0, 30).toInt()
         }
-        val same = calendar.between(start, start.plusMinutes(1)).find { it.own && it.start == start && NoteSearch.tokens(it.title) == NoteSearch.tokens(title) }
-        if (same != null) {
-            links?.all()?.find { it.event == same.id }?.let { link -> EventLine.find(link, notes) }?.let { (note, line) ->
-                onCard(Card.Duplicate(newId(), note.id, note.title, line.text))
-            }
-            return mapOf("status" to "Nothing was added, because the calendar already has exactly this")
+        val same = try {
+            calendar.between(start, start.plusMinutes(1))
+        } catch (_: RuntimeException) {
+            emptyList() // Then adding will fail too, and the text goes in the note.
+        }.find { it.own && it.start == start && NoteSearch.tokens(it.title) == NoteSearch.tokens(title) }
+        val place = same?.let(::lineOf)
+        if (place != null && long == null && recordingUsed && NoteSearch.tokens(EventLine.words(place.second.text)).containsAll(NoteSearch.tokens(words))) {
+            onCard(Card.Duplicate(newId(), place.first.id, place.first.title, place.second.text))
+            return mapOf("status" to "Nothing was added, because the calendar and the note already have exactly this")
         }
-        val entry = try {
+        // The entry is there, but the user has said something new about it, which goes in the note.
+        val entry = same ?: try {
             calendar.add(Entry(0, title, start, end, time == null, args.text("place", allowBlank = true).oneLine(), reminder = remind, alertMinutes = alert))
         } catch (_: Exception) {
             null
         }
         if (entry == null) calendarFailed = true
-        val line = if (entry == null) Dates.pin(words, today) else EventLine.of(words, entry)
-        val body = withRecording(line)
+        val line = if (entry == null || place != null) Dates.pin(words, today) else EventLine.of(words, entry)
+        val body = withRecording(if (long == null) line else "$line\n$long")
         val wanted = args.text("note", allowBlank = true).oneLine().replace(Regex("^\\[note \\d+] ?"), "").take(80)
         val name = wanted.takeIf { NoteSearch.tokens(it).isNotEmpty() && !it.equals(WithInstructions.TITLE, ignoreCase = true) } ?: REMINDERS
         val (note, created) = try {
-            notes.all().firstOrNull { NoteSearch.tokens(it.title) == NoteSearch.tokens(name) }
+            (place?.first ?: notes.all().firstOrNull { NoteSearch.tokens(it.title) == NoteSearch.tokens(name) })
                 ?.let { (notes.append(it.id, body) ?: fail("That note no longer exists")) to false } ?: (notes.create(name, body) to true)
         } catch (e: Exception) {
-            entry?.let(calendar::takeBack)
+            if (same == null) entry?.let(calendar::takeBack)
             throw e
         }
         recordingUsed = true
         addedNow += line
         failedToWrite = false
-        entry?.let { links?.put(EventLink(it.id, note.id, line, it.title, it.start)) }
-        onCard(Card.Added(newId(), note.id, note.title, body, created, entry = entry))
-        return if (entry == null) mapOf("status" to "Saved in the note, but the calendar entry could not be made", "note_id" to note.id)
+        if (entry != null && place == null) links?.put(EventLink(entry.id, note.id, line, entry.title, entry.start))
+        onCard(Card.Added(newId(), note.id, note.title, body, created, entry = entry.takeIf { same == null }))
+        return if (same != null) mapOf("status" to "Saved in the note. The calendar had this event already", "event_id" to same.id, "note_id" to note.id)
+        else if (entry == null) mapOf("status" to "Saved in the note, but the calendar entry could not be made", "note_id" to note.id)
         else mapOf("status" to "Saved in the note and the calendar", "when" to entry.whenText, "event_id" to entry.id, "note_id" to note.id)
+    }
+
+    /** The next moment after [start] with this time on the clock. "9 to 6" ends in the evening, "10 pm to 2" in the night. */
+    private fun endAfter(start: LocalDateTime, end: LocalTime): LocalDateTime {
+        val times = if (end.hour < 12) listOf(end, end.plusHours(12)) else listOf(end)
+        return listOf(start.toLocalDate(), start.toLocalDate().plusDays(1)).flatMap { day -> times.map(day::atTime) }.filter { it > start }.min()
     }
 
     private fun findEvents(args: Map<String, Any?>): Map<String, Any?> {
@@ -224,7 +255,7 @@ class NoteTools(
 
     private fun changeEvent(before: Entry, args: Map<String, Any?>): Map<String, Any?> {
         val done = args["done"]?.toString().equals("true", ignoreCase = true)
-        val date = date(args) ?: before.start.toLocalDate()
+        val date = date(args, check = false) ?: before.start.toLocalDate()
         val time = time(args, "time")
         val start = date.atTime(time ?: before.start.toLocalTime())
         val allDay = before.allDay && time == null
@@ -234,10 +265,14 @@ class NoteTools(
             title = if (done && !title.startsWith(Entry.DONE)) Entry.DONE + title else title,
             start = start, end = start + length, allDay = allDay,
         )
+        if (after.start != before.start && after.end <= now && !askedAboutPast) {
+            askedAboutPast = true
+            fail("${after.whenText} has passed. If the user means a later day, call change_event with that")
+        }
         if (after.sameAs(before)) fail("Nothing would change. Give the new date, time or title, or done")
         val place = lineOf(before) ?: return propose(Change.EventOnly(before.id, before.title), listOf(EntryChange(before, after)))
         val old = EventLine.words(place.second.text)
-        val given = EventLine.words(args.text("text", allowBlank = true).oneLine())
+        val given = EventLine.words(args.text("text", allowBlank = true).replace(MESSAGE_TOKEN, "").oneLine())
         if (given.isEmpty() && !askedForWords && after.start != before.start && (DateCheck.namesDay(old) || DateCheck.namesTime(old))) {
             askedForWords = true
             fail("The note says \"$old\". Call change_event again, also with text: that whole line, with the new day or time")
@@ -272,10 +307,14 @@ class NoteTools(
             .filter { it.end > now && it.own && !it.repeats }.map { EntryChange(it, null) }
     }
 
-    private fun date(args: Map<String, Any?>): LocalDate? {
+    /** With [check], each date that does not fit the message is doubted once. The model may insist, because this can be wrong too. */
+    private fun date(args: Map<String, Any?>, check: Boolean = true): LocalDate? {
         val text = args.text("date", allowBlank = true).ifBlank { return null }
         val date = DateCheck.parseDate(text) ?: fail("date must be YYYY-MM-DD")
-        DateCheck.problem(date, userMessage, today)?.let { fail(it) }
+        if (check && date !in doubtedDates) DateCheck.problem(date, userMessage, today)?.let {
+            doubtedDates += date
+            fail(it)
+        }
         return date
     }
 
@@ -355,7 +394,9 @@ class NoteTools(
                 else -> emptyList()
             }
         }.toMutableSet()
-        lines.mapNotNull { line -> Similar.find(line, saved, meaning)?.let { line to it } }.take(3).forEach { (line, match) ->
+        // A line with a calendar entry is changed only together with it.
+        val free = saved.filter { !EventLine.hasEntry(it.line.text) }
+        lines.mapNotNull { line -> Similar.find(line, free, meaning)?.let { line to it } }.take(3).forEach { (line, match) ->
             if (!claimed.add(match.note.id to match.line.text)) return@forEach
             // A recording belongs to the text above it and moves with it.
             val new = if (lines.size == 1) body else line
@@ -443,7 +484,8 @@ class NoteTools(
 
     private fun propose(change: Change, calendar: List<EntryChange> = emptyList()): Map<String, Any?> {
         failedToWrite = false
-        if (proposed.add(change)) onCard(Card.Proposal(newId(), change, calendar = calendar))
+        // Moving and cancelling look the same without a line in a note, so there the calendar part counts.
+        if (if (change is Change.EventOnly) proposedEvents.add(calendar) else proposed.add(change)) onCard(Card.Proposal(newId(), change, calendar = calendar))
         return mapOf(
             "status" to "NOT done yet. The app is now showing the user this change with Confirm and Cancel buttons.",
         )

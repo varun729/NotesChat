@@ -24,7 +24,8 @@ import java.time.ZoneOffset
  * Google account, so the user makes that one.
  */
 class PhoneCalendar(private val context: Context) : EditableAgenda {
-    data class Own(val id: Long, val account: String)
+    /** Without [shown], the user has switched it off in the calendar app, and Android gives no alerts for it. */
+    data class Own(val id: Long, val account: String, val shown: Boolean)
 
     val allowed: Boolean
         get() = PERMISSIONS.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
@@ -33,10 +34,10 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
     fun own(): Own? {
         if (!allowed) return null
         return query(
-            Calendars.CONTENT_URI, arrayOf(Calendars._ID, Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE),
+            Calendars.CONTENT_URI, arrayOf(Calendars._ID, Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.VISIBLE),
             "${Calendars.CALENDAR_DISPLAY_NAME} = ? COLLATE NOCASE AND ${Calendars.CALENDAR_ACCESS_LEVEL} >= ?",
             arrayOf(Entry.NAME, "${Calendars.CAL_ACCESS_CONTRIBUTOR}"), Calendars._ID,
-        ) { Own(getLong(0), getString(1).orEmpty()) to getString(2) }.minByOrNull { if (it.second == GOOGLE) 0 else 1 }?.first
+        ) { Own(getLong(0), getString(1).orEmpty(), getInt(3) == 1) to getString(2) }.minByOrNull { if (it.second == GOOGLE) 0 else 1 }?.first
     }
 
     override fun between(from: LocalDateTime, to: LocalDateTime): List<Entry> {
@@ -65,9 +66,13 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
             arrayOf(
                 Events._ID, Events.TITLE, Events.DTSTART, Events.DTEND, Events.ALL_DAY, Events.EVENT_LOCATION,
                 Events.CALENDAR_ID, Events.CALENDAR_DISPLAY_NAME, Events.RRULE, Events.RDATE, Events.AVAILABILITY,
+                Events.ORIGINAL_ID, Events.ORIGINAL_SYNC_ID,
             ),
             "${Events._ID} = ? AND ${Events.DELETED} = 0", arrayOf("$id"), null,
-        ) { entry(own) }.firstOrNull()
+        ) {
+            // One moved day of a series has no rule of its own, only a link to the series.
+            entry(own).let { if (getString(11).isNullOrEmpty() && getString(12).isNullOrEmpty()) it else it.copy(repeats = true) }
+        }.firstOrNull()?.copy(alertMinutes = alertOf(id))
     }
 
     override fun add(entry: Entry): Entry? {
@@ -79,7 +84,13 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
             put(Events.AVAILABILITY, if (entry.reminder) Events.AVAILABILITY_FREE else Events.AVAILABILITY_BUSY)
         }
         val id = context.contentResolver.insert(Events.CONTENT_URI, values)?.let(ContentUris::parseId) ?: return null
-        entry.alertMinutes?.let { alert(id, it) }
+        try {
+            entry.alertMinutes?.let { alert(id, it) }
+        } catch (_: RuntimeException) {
+            // Without its alert, the entry is not what the user will be told.
+            context.contentResolver.delete(uri(id), null, null)
+            return null
+        }
         return entry.copy(id = id)
     }
 
@@ -108,6 +119,9 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
         val now = get(expected.id) ?: return false
         return now.own && !now.repeats && now.sameAs(expected)
     }
+
+    private fun alertOf(event: Long): Int? =
+        query(Reminders.CONTENT_URI, arrayOf(Reminders.MINUTES), "${Reminders.EVENT_ID} = ?", arrayOf("$event"), Reminders.MINUTES) { getInt(0) }.firstOrNull()
 
     private fun alert(event: Long, minutes: Int) {
         context.contentResolver.insert(Reminders.CONTENT_URI, ContentValues().apply {

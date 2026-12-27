@@ -75,6 +75,7 @@ internal fun CalendarDialog(controller: ChatController, onClose: () -> Unit) {
                     }
                     is CalendarState.Ready -> {
                         Text("Connected to ${Entry.NAME}${if (s.account.isEmpty()) "" else " in ${s.account}"}.")
+                        if (!s.shown) Text("It is switched off in Samsung Calendar, so you get no alerts. Switch it on there.", color = MaterialTheme.colorScheme.error)
                         if (which != LocalModel.GEMMA) Text("${which.title} can't use the calendar. Choose ${LocalModel.GEMMA.title} under Model.", color = MaterialTheme.colorScheme.error)
                         Text("Try \"dentist on Tuesday at 4\", \"remind me tomorrow at 11 to call the bank\" or \"what's on this week?\"")
                     }
@@ -97,6 +98,7 @@ internal fun CalendarLine(controller: ChatController) {
     if (show) CalendarDialog(controller) { show = false }
     val text = when {
         state == CalendarState.Missing -> "The calendar ${Entry.NAME} is not on this phone, so nothing goes in the calendar."
+        (state as? CalendarState.Ready)?.shown == false -> "The calendar ${Entry.NAME} is switched off in Samsung Calendar, so there are no alerts."
         state == CalendarState.NotAllowed -> "The calendar permission is off, so nothing goes in the calendar."
         state == CalendarState.Off && offer -> "Notes Chat can put events and reminders in your calendar."
         else -> return
