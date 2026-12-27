@@ -79,7 +79,7 @@ class Agent(
             if (change == null) events++
             val found = moments.getOrPut("${change?.id} $about") { WhenForm(asker).fill(message, now, about, change) }
             return (call.args - setOf("date", "time", "end_time")) +
-                listOfNotNull(found.date?.let { "date" to "$it" }, found.time?.let { "time" to "$it" }, found.end?.let { "end_time" to "$it" }, "sure" to true, if (found.unsure) "unsure" to true else null)
+                listOfNotNull(found.date?.let { "date" to "$it" }, found.time?.let { "time" to "$it" }, found.end?.let { "end_time" to "$it" }, if (found.unsure) "unsure" to true else null)
         }
         suspend fun handle(request: String): ModelReply {
             var reply = model.sendUser(request, onText)

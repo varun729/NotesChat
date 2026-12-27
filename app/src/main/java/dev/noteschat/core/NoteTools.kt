@@ -382,7 +382,7 @@ class NoteTools(
                 fail(it)
             }
         }
-        val time = time(args, "time")
+        val time = time(args, "time", before)
         if (args["unsure"] == true) fail("It is not clear which day the user means. Ask for the date")
         val start = date.atTime(time ?: before.start.toLocalTime())
         val allDay = before.allDay && time == null
@@ -446,11 +446,12 @@ class NoteTools(
         return date
     }
 
-    private fun time(args: Map<String, Any?>, key: String): LocalTime? {
+    private fun time(args: Map<String, Any?>, key: String, before: Entry? = null): LocalTime? {
         val text = args.text(key, allowBlank = true).ifBlank { return null }
         val time = DateCheck.parseTime(text) ?: fail("$key must be HH:MM")
-        // The form has asked about the half of the day already, and "04:30" says it.
-        return if (args["sure"] == true || DateCheck.namesHalf(userMessage)) time else DateCheck.daytime(time, userMessage)
+        // "04:30" says which half of the day it is, and an early flight is still early after a change. Left to itself, the model puts a dentist at 5:30 in the morning.
+        val early = before != null && !before.allDay && before.start.hour < 6
+        return if (early || DateCheck.namesHalf(userMessage)) time else DateCheck.daytime(time, userMessage)
     }
 
     // Notes
