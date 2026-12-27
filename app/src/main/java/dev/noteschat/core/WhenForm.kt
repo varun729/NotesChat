@@ -26,19 +26,22 @@ class WhenForm(private val asker: Asker) {
     suspend fun fill(message: String, now: LocalDateTime, about: String? = null, change: Entry? = null): When {
         val intro = buildString {
             append("Read this message from a user.\nMessage: \"${message.take(1500)}\"\n")
-            append("It is now ${now.format(NOW)}. ")
+            // Not the time: the model gives it as the answer when the message has none.
+            append("It was written on ${now.format(NOW)}. ")
             append("In Hindi: aaj is today, kal is tomorrow, parso is the day after tomorrow, subah is morning, dopahar is noon, shaam is evening, raat is night, baje is o'clock.\n")
             if (change != null) append("The user wants to change \"${change.title}\", which is on ${change.whenText}. The questions are about the new day and time, not the old one.\n")
             else if (about != null) append("The questions are only about this part: \"${about.take(200)}\"\n")
             append("Answer every question with one of its options and nothing else.\n\n")
         }
         val asked = asker.interview(intro) { ask ->
-            When(day(ask, now.toLocalDate(), change != null), time(ask, "start"), if (span.containsMatchIn(message)) time(ask, "end") else null)
+            val timed = yes(ask, "Does the message say a time of the day, such as an hour?")
+            When(day(ask, now.toLocalDate(), change != null, message), if (timed) time(ask, "start") else null, if (timed && (span.containsMatchIn(message)) time(ask, "end") else null)
         }
         return checked(asked, message, now.toLocalDate(), about, change).also { Log.i("WhenForm", "asked: $asked, used: $it") }
     }
 
-    private suspend fun day(ask: suspend (String) -> String, today: LocalDate, change: Boolean): LocalDate? {
+    private suspend fun day(ask: suspend (String) -> String, today: LocalDate, change: Boolean, message: String): LocalDate? {
+        if (!yes(ask, "Does the message say a day or a date, such as tomorrow, Monday or 5 May?")) return null
         val none = if (change) "same day" else "no day"
         val names = DayOfWeek.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }
         return when (val day = pick(ask, "Which day does the message give?", listOf("today", "tomorrow", "day after tomorrow") + names + listOf("a date", "another day", none))) {
@@ -51,8 +54,8 @@ class WhenForm(private val asker: Asker) {
                 pick(ask, "Which of these days is it?", days.map { it.format(LISTED) } + "none of these")?.let { shown -> days.find { it.format(LISTED) == shown } }
             }
             null, none -> null
-            // On a Sunday, "on Sunday" is not today.
-            else -> (1L..7L).map(today::plusDays).first { it.dayOfWeek == DayOfWeek.entries[names.indexOf(day)] }
+            // On a Sunday, "on Sunday" is not today. A weekday that the user has not written is made up.
+            else -> (1L..7L).map(today::plusDays).first { it.dayOfWeek == DayOfWeek.entries[names.indexOf(day)] }.takeIf { DateCheck.namesWeekday(message) }
         }
     }
 
@@ -68,16 +71,20 @@ class WhenForm(private val asker: Asker) {
     private suspend fun time(ask: suspend (String) -> String, which: String): LocalTime? {
         val hour = pick(ask, "On a 12-hour clock, which is the hour of the $which time?", (1..12).map { "$it" } + "no time given")?.toIntOrNull() ?: return null
         val minute = pick(ask, "Which are the minutes of the $which time?", listOf("00", "15", "30", "45", "other"))
-            .let { if (it == "other") pick(ask, "Which minute exactly?", (0..59).map { m -> "%02d".format(m) }) else it }?.toInt() ?: 0
+            .let { if (it == "other") pick(ask, "Which minute exactly?", MINUTES) else it }?.toInt() ?: 0
         val half = pick(ask, "Is the $which time am or pm? If the message does not say, choose what is usual for this.", listOf("am", "pm")) ?: return null
         return LocalTime.of(hour % 12 + if (half == "pm") 12 else 0, minute)
     }
+
+    private suspend fun yes(ask: suspend (String) -> String, question: String) = pick(ask, question, listOf("yes", "no")) != "no"
 
     /** The first answer that is one of the options. A model may add words around it. */
     private suspend fun pick(ask: suspend (String) -> String, question: String, options: List<String>): String? {
         val said = ask("$question\nOptions: ${options.joinToString(", ")}").lowercase().trim().trim('.', '"', '*', '\'')
         val found = options.find { it.lowercase() == said }
             ?: options.filter { it.toIntOrNull() != null && it.toInt() == said.toIntOrNull() }.singleOrNull()
+            // "40" is a good answer to the minutes, even if it should have been "other".
+            ?: MINUTES.find { "other" in options && it == said }
             ?: options.sortedByDescending { it.length }.firstOrNull { Regex("(?<![\\p{L}\\d])${Regex.escape(it.lowercase())}(?![\\p{L}\\d])").containsMatchIn(said) }
         Log.d("WhenForm", "$question $said -> $found")
         return found
@@ -98,7 +105,8 @@ class WhenForm(private val asker: Asker) {
     }
 
     private companion object {
-        val NOW: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, h:mm a", Locale.ENGLISH)
+        val MINUTES = (0..59).map { "%02d".format(it) }
+        val NOW: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
         val LISTED: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
         val span = Regex("(?i)\\d.*\\b(to|till|until|se|tak)\\b.*\\d|\\d ?[-–] ?\\d|तक")
     }
