@@ -19,3 +19,4 @@ T|notes||last Friday I met Ravi at the office|add~*~Ravi
 T|notes||do kilo aata, teen kilo chawal aur ek litre doodh lana hai|add~Shopping list~aata,chawal,doodh
 T|notes||need to organise my notes for the meeting on Monday|ev~notes~2026-12-28T00:00 OR add~*~organise
 T|notes||milk aa gaya, and add sugar|add~*~sugar & del~milk
+T|change||move the client call to 5:30|move~client~2026-12-29T17:30
