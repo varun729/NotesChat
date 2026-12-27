@@ -586,7 +586,8 @@ class NoteTools(
 
     private fun rewriteInstructions(text: String): Map<String, Any?> {
         val current = notes.get(WithInstructions.ID) ?: fail("Instructions are not available")
-        val new = WithInstructions.clean(text)
+        // The model copies the line numbers that it was shown, as in "1| Answer in English".
+        val new = WithInstructions.clean(text.replace(Regex("(?m)^\\s*\\d+\\| ?"), ""))
         if (current.body.isEmpty()) fail("There are no instructions yet")
         if (new.isEmpty() || new == current.body) fail("The new text is the same as the current one")
         if (new.length > WithInstructions.MAX_CHARS) fail("The text is too long. Write it in under ${WithInstructions.MAX_CHARS} characters")
