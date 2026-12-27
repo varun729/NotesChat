@@ -50,6 +50,12 @@ class AlarmFormTest {
         assertNull(read("the fire alarm needs a battery", "What does the user want" to "other"))
     }
 
+    @Test fun `a time is not a label, and changing is not setting`() {
+        for ((message, label) in listOf("alarm at 6 am" to "6 am", "subah 6 baje jaga dena" to "subah", "alarm for noon tomorrow" to "noon tomorrow", "wake me at 6" to "wake me"))
+            assertEquals(message, "", runBlocking { AlarmForm(FakeAsker(set, *time("6", "am"), "also want" to "no", "alarm for" to label)).read(message, now) { "a" } }!!.card!!.label)
+        for (m in listOf("change the alarm to 7", "alarm band kar do", "turn off my 6 am alarm")) assertNull(m, read(m, set, *time("7", "am"))!!.card)
+    }
+
     @Test fun `without a time it asks`() = assertTrue(read("wake me up tomorrow", set, "say a time" to "no", "say a day" to "yes", "Which day does" to "tomorrow")!!.text == AlarmForm.ASK_TIME)
 
     @Test fun `repeating alarms`() {

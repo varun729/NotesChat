@@ -32,7 +32,7 @@ class AlarmForm(private val asker: Asker) {
             }
             what
         }
-        return when (what) {
+        return when (if (what == SET && changing.containsMatchIn(message)) CANCEL else what) {
             SET -> alarm(message, now, often, clean(label, message), rest, newId)
             CANCEL -> AlarmAnswer("I can set alarms, but Android does not let me change or delete them. Please do that in the Clock app.")
             ASK -> AlarmAnswer("Android does not let me see your alarms. Please look in the Clock app.")
@@ -78,7 +78,7 @@ class AlarmForm(private val asker: Asker) {
     }
 
     private fun clean(label: String, message: String): String = label.lineSequence().first().trim().trim('"', '.', '*', '\'').take(40)
-        .takeUnless { it.isBlank() || nothing.containsMatchIn(it) || Numbers.unknown(it, listOf(message)).isNotEmpty() || NoteSearch.covered(it, message) < 0.5 }.orEmpty()
+        .takeUnless { it.isBlank() || nothing.containsMatchIn(it) || onlyTime.containsMatchIn(it) || it.any(Char::isDigit) || DateCheck.namesDay(it) || NoteSearch.covered(it, message) < 0.5 }.orEmpty()
 
     companion object {
         private const val SET = "set"
@@ -95,6 +95,9 @@ class AlarmForm(private val asker: Asker) {
 
         private val alarm = Regex("(?i)\\balarms?\\b|अलार्म|\\bwake me\\b|\\b(jaga|utha)a? ?(dena|do|dijiye|dijiyega)\\b|\\b(mujhe|muje) .*\\b(uthana|jagana)\\b|जगा ?(देना|दो)|उठा ?(देना|दो)")
         private val nothing = Regex("(?i)\\b(nothing|alarm|none|not said)\\b")
+        // "6 am" or "subah" is no reason for an alarm.
+        private val onlyTime = Regex("(?i)\\b(wake|jaga\\w*|utha\\w*|noon|midnight|tonight|every|daily|roz|har|weekdays?|weekends?)\\b|^(morning|evening|night|subah|shaa?m|raat|dopahar)$")
+        private val changing = Regex("(?i)^(please )?(change|move|shift|cancel|delete|remove|stop|turn off|switch off)\\b.{0,30}\\balarm|\\balarm\\b.{0,20}\\b(badal|hata|band kar|cancel kar)")
         private val weekdays = Regex("(?i)\\bweekdays?\\b|\\bworking days?\\b")
         private val weekend = Regex("(?i)\\bweekends?\\b")
         private val inTime = Regex("(?i)\\b(?:in|after) (\\d{1,3}|an?|half an) ?(minutes?|mins?|hours?|hrs?)\\b|\\b(\\d{1,3}) ?(minutes?|mins?|ghante|ghanta|hours?) (?:baad|mein|me|later|from now)\\b")
