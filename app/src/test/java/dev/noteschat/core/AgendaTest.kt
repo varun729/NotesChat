@@ -279,13 +279,14 @@ class AgendaTest {
     }
 
     @Test fun `a failure halfway leaves the very same entry and note`() {
+        notes.seed("Dentist", "Dr Rao")
         dentist()
         val entry = agenda.map.values.single()
         tools("cancel").run("cancel_event", mapOf("event_id" to entry.id))
         val cancel = proposal()
         // The note changed: the calendar must not even be touched, because a restored entry would be a new one.
         val body = notes.map[1]!!
-        notes.map[1] = body.copy(body = "$dentistLine, bring X-rays")
+        notes.map[1] = body.copy(body = "Dr Rao\n$dentistLine, bring X-rays")
         assertFalse(applier().apply(cancel))
         assertEquals(entry, agenda.map[entry.id])
         notes.map[1] = body
@@ -295,7 +296,7 @@ class AgendaTest {
             val applier = ChangeApplier(notes, broken, links)
             assertFalse(applier.apply(cancel))
             assertFalse(applier.undo(cards.first() as Card.Added))
-            assertEquals(dentistLine, notes.all().single().body)
+            assertEquals("Dr Rao\n$dentistLine", notes.all().single().body)
         }
         assertTrue(applier().apply(cancel))
     }
