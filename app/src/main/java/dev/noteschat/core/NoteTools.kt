@@ -284,6 +284,13 @@ class NoteTools(
     private fun changeEvent(before: Entry, args: Map<String, Any?>): Map<String, Any?> {
         val done = args["done"]?.toString().equals("true", ignoreCase = true)
         val date = date(args, check = false) ?: before.start.toLocalDate()
+        // "Move the Tuesday dentist" names the old day. If the old day is not the one named, the new one should be.
+        if (!done && date !in doubtedDates && DateCheck.problem(before.start.toLocalDate(), userMessage, today) != null) {
+            DateCheck.problem(date, userMessage, today)?.let {
+                doubtedDates += date
+                fail(it)
+            }
+        }
         val time = time(args, "time")
         val start = date.atTime(time ?: before.start.toLocalTime())
         val allDay = before.allDay && time == null

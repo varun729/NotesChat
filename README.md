@@ -82,15 +82,15 @@ Optional, and only with Gemma. The app has no alerts of its own: it writes to An
 
 **Set up once:** create a calendar named exactly `Notes Chat` at [calendar.google.com](https://calendar.google.com) in a browser, because Android apps can't create one in a Google account. Check in Samsung Calendar that it is switched on. Then choose *Calendar and reminders* in the app's menu and allow access.
 
-- The app writes only to the calendar named `Notes Chat`. It reads the others that are switched on, to answer questions such as "am I free on Monday?".
-- **Events** last an hour unless you say otherwise, with an alert 30 minutes before. **Reminders** alert at their time, or at 9:00 if you gave only a day. A day without a time makes an all-day event.
+- The app writes only to the calendar named `Notes Chat`. If that one is switched off in Samsung Calendar, Android gives no alerts for it, and the app says so. It reads the others that are switched on, to answer questions such as "am I free on Monday?".
+- **Events** last an hour unless you say otherwise, with an alert 30 minutes before. **Reminders** alert at their time, or at 9:00 if you gave only a day. A day without a time makes an all-day event, with an alert the day before.
 - The note gets the date and the words "calendar entry created", for example `Dentist Tuesday at 4 (Tue 29 Dec 2026, 4:00 pm, calendar entry created)`. That is written only after the entry exists. Lines go in the note that fits, or in "Reminders".
-- Adding happens immediately, and one *Undo* takes back both. Moving, cancelling or marking done (✓) is one confirmation for both. If either has changed since, neither is touched.
+- Adding happens immediately, and one *Undo* takes back both. Moving, cancelling or marking done (✓) is one confirmation for both. If either has changed since, neither is touched. The note is changed first, because it can be put back exactly if the calendar then fails.
 - If the calendar can't be written, the text is still saved in the notes, and the app says that there is no entry.
-- If you move or delete an entry in a calendar app, Notes Chat offers to update the note the next time you open it. If you edit the line in Obsidian, the calendar stays as it is.
-- Repeating events are shown but can't be created or changed here. Anything repeating is saved as a note only.
+- If you move or delete an entry in a calendar app, Notes Chat offers to update the note the next time you open it, unless another change is still waiting for your answer. If you edit the line in Obsidian, the calendar stays as it is.
+- Repeating events are shown but can't be created or changed here. Anything repeating is saved as a note only. Words such as "weekly sync Monday at 10" can mean either, so they make one entry.
 
-`DateCheck` in `core/Agenda.kt` compares the model's date with the words in the message ("Tuesday", "kal", "3 January") and sends it back if they don't agree. The model holds `AddOnlyAgenda`, which can't change or remove entries; only `ChangeApplier` can, after your answer.
+`DateCheck` in `core/Agenda.kt` compares the model's date with the words in the message ("Tuesday", "kal", "3 January") and sends it back once if they don't agree. The model holds `AddOnlyAgenda`, which can't change or remove entries; only `ChangeApplier` can, after your answer.
 
 @@BENCH@@
 

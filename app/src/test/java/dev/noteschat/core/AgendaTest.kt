@@ -157,6 +157,18 @@ class AgendaTest {
         assertTrue(agenda.map.isEmpty() && links.map.isEmpty())
     }
 
+    @Test fun `the day of a move is checked, unless it is the old day`() {
+        dentist()
+        val event = agenda.map.keys.single()
+        fun move(message: String, date: String?) =
+            tools(message).run("change_event", mapOf("event_id" to event, "date" to date, "time" to "11:00", "text" to "Dentist"))["error"]
+        assertNotNull(move("dentist ab Thursday ko 11 baje hai", null))
+        assertNotNull(move("dentist ab Thursday ko 11 baje hai", "2026-12-30"))
+        assertNull(move("dentist ab Thursday ko 11 baje hai", "2026-12-31"))
+        assertNull(move("move the Tuesday dentist to the 30th", "2026-12-30"))
+        assertNull(move("postpone the dentist by two days", "2026-12-31"))
+    }
+
     @Test fun `done puts a tick in both places`() {
         dentist()
         tools("dentist is done").run("change_event", mapOf("event_id" to agenda.map.keys.single(), "done" to true))
