@@ -13,6 +13,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -382,9 +387,25 @@ internal fun Messages(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         items(messages.asReversed(), key = { it.id }) { message ->
-            if (message.fromUser) UserMessage(message.text)
+            if (message.fromUser) Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // At the top of the chat there is nothing to separate it from.
+                if (message.newTask && message.id != messages.first().id) TaskLine()
+                UserMessage(message.text)
+            }
             else Reply(message, waiting = if (busy && message.id == last.id) kind?.status ?: "Thinking…" else null, controller, onOpenNote)
         }
+    }
+}
+
+/** What is above it was not known to the model when it answered what is below. */
+@Composable
+private fun TaskLine() {
+    val color = MaterialTheme.colorScheme.outline
+    Canvas(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(2.dp).semantics { contentDescription = "New task" }) {
+        drawLine(
+            color, Offset(1.dp.toPx(), center.y), Offset(size.width, center.y), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.1f, 7.dp.toPx())),
+        )
     }
 }
 

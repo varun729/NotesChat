@@ -19,17 +19,23 @@ data class ChatMessage(
     val text: String,
     val cards: List<Card>,
     val createdAt: Long,
+    /** The model saw nothing of the chat before this message. The chat shows a dotted line above it. */
+    val newTask: Boolean = false,
 )
 
 /**
- * The messages that the model sees together with the next one: the last few if the user wants that, and otherwise none.
- * The exception is a question that the app has just asked, because "the blue one" means nothing without it.
+ * Whether the next message starts a new task. It does unless the user wants the earlier ones in view, or the app has
+ * just asked something, because "the blue one" means nothing without its question.
  */
-fun contextOf(earlier: List<ChatMessage>, useEarlier: Boolean): List<ChatMessage> {
-    if (useEarlier) return earlier.takeLast(4)
-    val last = earlier.lastOrNull()?.takeIf { !it.fromUser && it.cards.isEmpty() } ?: return emptyList()
-    return if (last.text.removeSuffix(Agent.NOTHING_DONE).trimEnd().endsWith('?')) earlier.takeLast(2) else emptyList()
+fun startsTask(earlier: List<ChatMessage>, useEarlier: Boolean): Boolean {
+    if (useEarlier) return false
+    val last = earlier.lastOrNull()?.takeIf { !it.fromUser && it.cards.isEmpty() } ?: return true
+    return !last.text.removeSuffix(Agent.NOTHING_DONE).trimEnd().endsWith('?')
 }
+
+/** The messages of the task that goes on: those since the last dotted line, but no more than fit. */
+fun contextOf(earlier: List<ChatMessage>): List<ChatMessage> =
+    earlier.drop(earlier.indexOfLast { it.newTask }.coerceAtLeast(0)).takeLast(4)
 
 /** Stores cards with their message, so an unanswered confirmation is still there after a restart. */
 object CardJson {

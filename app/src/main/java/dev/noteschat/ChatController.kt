@@ -30,6 +30,7 @@ import dev.noteschat.core.WithInstructions
 import dev.noteschat.core.describe
 import dev.noteschat.data.ChatMessage
 import dev.noteschat.data.contextOf
+import dev.noteschat.data.startsTask
 import dev.noteschat.data.NotesDb
 import dev.noteschat.data.PhoneCalendar
 import dev.noteschat.llm.GemmaEngine
@@ -792,8 +793,9 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             try {
                 historyLoaded.join()
                 val earlier = _messages.value
+                val newTask = !answersCard(text, earlier) && startsTask(earlier, _useEarlier.value)
                 try {
-                    add(db.insertMessage(true, text.ifEmpty { ONLY_SOUND }))
+                    add(db.insertMessage(true, text.ifEmpty { ONLY_SOUND }, newTask))
                 } catch (e: Exception) { // Such as full storage. The text is still in the input box.
                     Log.e(TAG, "The message was not stored", e)
                     _voiceProblem.value = "The message could not be stored: ${e.message}"
@@ -809,7 +811,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                     settings.edit().putString(UNFILED, link).commit()
                     _recording.value = null
                 }
-                if (text.isNotEmpty()) answer(text, earlier, link) else add(db.insertMessage(false, "The recording is saved."))
+                if (text.isNotEmpty()) answer(text, earlier, newTask, link) else add(db.insertMessage(false, "The recording is saved."))
                 link?.let { keepInNote(text, it) }
                 settings.edit().remove(UNFILED).commit()
             } catch (e: IOException) {
@@ -1020,7 +1022,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         )
     }
 
-    private suspend fun answer(text: String, earlier: List<ChatMessage>, recording: String?) = engineLock.withLock {
+    private suspend fun answer(text: String, earlier: List<ChatMessage>, isNew: Boolean, recording: String?) = engineLock.withLock {
         val reply = db.insertMessage(false, "")
         add(reply)
         val gemma = engine
@@ -1030,8 +1032,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         }
         if (stopRequested) return@withLock edit(reply.id) { it.copy(text = "Stopped. Nothing was saved or changed.") }
         // A finished task must not mix with a new one, so the model sees nothing of it.
-        val task = contextOf(earlier, _useEarlier.value)
-        val isNew = task.isEmpty()
+        val task = if (isNew) emptyList() else contextOf(earlier)
         if (isNew) gemma.reset()
         val heard = synchronized(events) { events.toList().also { events.clear() } }.takeUnless { isNew }.orEmpty()
         val pending = earlier.flatMap { it.cards }.filterIsInstance<Card.Proposal>()
@@ -1157,6 +1158,15 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     }
 
     /** Handles a plain typed "yes" or "no" to the changes under the latest reply, without the model. */
+    /** A typed "yes" or "no" to a card belongs to the task of that card. */
+    private fun answersCard(text: String, earlier: List<ChatMessage>): Boolean {
+        if (Confirmation.parse(text) == null || earlier.lastOrNull()?.fromUser != false) return false
+        return earlier.last().cards.any {
+            it is Card.Proposal && it.status == ProposalStatus.PENDING || it is Card.Alarm && it.status == ProposalStatus.PENDING ||
+                it is Card.Plan && it.status == ProposalStatus.PENDING || it is Card.Similar && it.status == ProposalStatus.PENDING
+        } || earlier.takeLast(3).any { m -> m.cards.any { it is Card.Recording && it.status == ProposalStatus.PENDING } }
+    }
+
     private fun answerConfirmation(text: String, earlier: List<ChatMessage>): Boolean {
         val answer = Confirmation.parse(text) ?: return false
         val last = earlier.lastOrNull()?.takeIf { !it.fromUser } ?: return false

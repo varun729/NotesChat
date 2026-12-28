@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.captureToImage
@@ -562,13 +564,16 @@ class ScreenTest {
     }
 
     @Test fun `each message is a new task unless the user wants it otherwise`() {
-        fun said(id: Long, user: Boolean, text: String, vararg cards: Card) = dev.noteschat.data.ChatMessage(id, user, text, cards.toList(), 0)
-        val chat = listOf(said(1, true, "a"), said(2, false, "b"), said(3, true, "add milk"), said(4, false, "Saved.", Card.Duplicate("d", 1, "N", "x")))
-        fun seen(on: Boolean, messages: List<dev.noteschat.data.ChatMessage>) = dev.noteschat.data.contextOf(messages, on).map { it.id }
-        assertEquals(emptyList<Long>(), seen(false, chat))
-        assertEquals(listOf(1L, 2L, 3L, 4L), seen(true, chat))
-        val question = chat + said(5, true, "move it") + said(6, false, "Which one do you mean?\n\n" + dev.noteschat.core.Agent.NOTHING_DONE)
-        assertEquals(listOf(5L, 6L), seen(false, question)) // The answer needs its question.
+        fun said(id: Long, user: Boolean, text: String, vararg cards: Card, new: Boolean = false) = dev.noteschat.data.ChatMessage(id, user, text, cards.toList(), 0, new)
+        fun starts(on: Boolean, messages: List<dev.noteschat.data.ChatMessage>) = dev.noteschat.data.startsTask(messages, on)
+        fun seen(messages: List<dev.noteschat.data.ChatMessage>) = dev.noteschat.data.contextOf(messages).map { it.id }
+        val chat = listOf(said(1, true, "a", new = true), said(2, false, "b"), said(3, true, "add milk", new = true), said(4, false, "Saved.", Card.Duplicate("d", 1, "N", "x")))
+        assertTrue(starts(false, chat) && !starts(true, chat))
+        assertEquals(listOf(3L, 4L), seen(chat)) // Only what is below the last dotted line.
+        val question = chat + said(5, true, "move it", new = true) + said(6, false, "Which one do you mean?\n\n" + dev.noteschat.core.Agent.NOTHING_DONE)
+        assertTrue(!starts(false, question)) // The answer needs its question.
+        assertEquals(listOf(5L, 6L), seen(question))
+        assertEquals(listOf(7L, 8L, 9L, 10L), seen((1L..10L).map { said(it, it % 2 == 1L, "x") }))
         NotesDb(context).insertMessage(true, "hello")
         val controller = ChatController(context)
         compose.setContent { AppTheme { Surface { androidx.compose.foundation.layout.Column { dev.noteschat.ui.Composer(true, false, controller) } } } }
@@ -582,6 +587,41 @@ class ScreenTest {
         switch.performClick()
         switch.assertIsOn()
         assertTrue(!ChatController(context).useEarlier.value)
+    }
+
+    @Test fun `a dotted line shows where a new task starts`() {
+        val db = NotesDb(context)
+        db.insertMessage(true, "add milk to the shopping list", newTask = true)
+        db.insertMessage(false, "Saved.")
+        val controller = ChatController(context)
+        compose.setContent { AppTheme { Surface { NotesChatUi(controller) } } }
+        waitFor("Saved.")
+        // Not at the top of the chat, and not after the newest answer.
+        compose.onAllNodesWithContentDescription("New task").assertCountEquals(0)
+        fun send(text: String, messages: Int) {
+            controller.send(text)
+            compose.waitUntil(10_000) { controller.messages.value.size == messages && !controller.busy.value }
+            compose.waitForIdle()
+        }
+        send("when is the dentist?", 4)
+        compose.onAllNodesWithContentDescription("New task").assertCountEquals(1)
+        controller.useEarlierMessages(true)
+        send("and where is it?", 6)
+        compose.onAllNodesWithContentDescription("New task").assertCountEquals(1)
+        shot("26-task-line")
+        assertEquals(listOf(true, false, true, false, false, false), ChatController(context).let { again ->
+            compose.waitUntil(10_000) { again.messages.value.size == 6 }
+            again.messages.value.map { it.newTask }
+        })
+        // A typed answer to a card goes on with the task of the card.
+        controller.useEarlierMessages(false)
+        val note = notes().create("Old", "x")
+        db.updateMessage(db.insertMessage(false, "Delete it?").copy(cards = listOf(Card.Proposal("p", Change.DeleteNote(note.id, "Old", "x")))))
+        val later = ChatController(context)
+        compose.waitUntil(10_000) { later.messages.value.size == 7 }
+        later.send("no")
+        compose.waitUntil(10_000) { later.messages.value.size == 9 && !later.busy.value }
+        assertEquals(false, later.messages.value[7].newTask)
     }
 
     @Test fun `the text in the input box stays until the message is stored`() {

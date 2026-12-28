@@ -13,7 +13,7 @@ import dev.noteschat.core.Log
 import dev.noteschat.core.Note
 import dev.noteschat.core.PathIds
 
-class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 3), EditableNotes, PathIds {
+class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 4), EditableNotes, PathIds {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.enableWriteAheadLogging()
@@ -26,14 +26,18 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 3)
         )
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, from_user INTEGER NOT NULL, " +
-                "text TEXT NOT NULL, cards TEXT NOT NULL, created_at INTEGER NOT NULL)",
+                "text TEXT NOT NULL, cards TEXT NOT NULL, created_at INTEGER NOT NULL, new_task INTEGER NOT NULL DEFAULT 0)",
         )
         db.execSQL("CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE)")
         db.execSQL("CREATE TABLE IF NOT EXISTS trash (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS links (event INTEGER PRIMARY KEY, note INTEGER NOT NULL, line TEXT NOT NULL, title TEXT NOT NULL, start TEXT NOT NULL)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = onCreate(db)
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        onCreate(db)
+        val columns = db.rawQuery("PRAGMA table_info(messages)", null).rows { getString(1) }
+        if ("new_task" !in columns) db.execSQL("ALTER TABLE messages ADD COLUMN new_task INTEGER NOT NULL DEFAULT 0")
+    }
 
     // Notes, as long as no vault is chosen
 
@@ -150,24 +154,25 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 3)
 
     /** One by one, because a single row that can't be read must not take the others with it. */
     private fun message(id: Long): ChatMessage? = try {
-        readableDatabase.rawQuery("SELECT id, from_user, text, cards, created_at FROM messages WHERE id = ?", arrayOf("$id")).rows {
+        readableDatabase.rawQuery("SELECT id, from_user, text, cards, created_at, new_task FROM messages WHERE id = ?", arrayOf("$id")).rows {
             val (cards, bad) = CardJson.decodeAll(getString(3))
-            ChatMessage(getLong(0), getInt(1) == 1, getString(2) + if (bad == 0) "" else "\n\n(Something here can't be shown any more.)", cards, getLong(4))
+            ChatMessage(getLong(0), getInt(1) == 1, getString(2) + if (bad == 0) "" else "\n\n(Something here can't be shown any more.)", cards, getLong(4), getInt(5) == 1)
         }.firstOrNull()
     } catch (e: RuntimeException) {
         Log.e("NotesDb", "Message $id can't be read", e)
         null
     }
 
-    fun insertMessage(fromUser: Boolean, text: String): ChatMessage {
+    fun insertMessage(fromUser: Boolean, text: String, newTask: Boolean = false): ChatMessage {
         val now = System.currentTimeMillis()
         val values = ContentValues().apply {
             put("from_user", if (fromUser) 1 else 0)
             put("text", text)
             put("cards", "[]")
             put("created_at", now)
+            put("new_task", if (newTask) 1 else 0)
         }
-        return ChatMessage(writableDatabase.insertOrThrow("messages", null, values), fromUser, text, emptyList(), now)
+        return ChatMessage(writableDatabase.insertOrThrow("messages", null, values), fromUser, text, emptyList(), now, newTask)
     }
 
     fun updateMessage(message: ChatMessage) {

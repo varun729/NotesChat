@@ -133,10 +133,14 @@ class PhoneCalendarTest {
         android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
             db.execSQL("CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL)")
             db.execSQL("INSERT INTO notes VALUES (3, 'Dentist', 'Dr Rao', 5)")
+            db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, from_user INTEGER NOT NULL, text TEXT NOT NULL, cards TEXT NOT NULL, created_at INTEGER NOT NULL)")
+            db.execSQL("INSERT INTO messages VALUES (8, 1, 'hello', '[]', 5)")
             db.version = 2
         }
         val db = NotesDb(context)
         assertEquals("Dr Rao", db.get(3)!!.body)
+        assertEquals(dev.noteschat.data.ChatMessage(8, true, "hello", emptyList(), 5), db.messages(9).single())
+        assertTrue(db.insertMessage(true, "more", newTask = true).newTask && db.messages(9).last().newTask)
         assertTrue(db.links.all().isEmpty())
         val old = """[{"type":"added","id":"a","note":3,"title":"Dentist","text":"Dr Rao","created":true,"undone":false},""" +
             """{"note":3,"title":"Dentist","type":"rename","new":"Doctor","id":"b","status":"PENDING"}]"""
