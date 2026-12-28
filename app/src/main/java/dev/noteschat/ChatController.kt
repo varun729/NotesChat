@@ -48,6 +48,7 @@ import dev.noteschat.llm.Recorder
 import dev.noteschat.llm.VectorStore
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -814,7 +815,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         scope.launch {
             try {
                 // This also turns a photo that was taken with the phone on its side.
-                val photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("The file is not there")
+                val photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     val longest = maxOf(info.size.width, info.size.height)
                     if (longest > OPEN_SIZE) decoder.setTargetSize((info.size.width.toLong() * OPEN_SIZE / longest).toInt().coerceAtLeast(1), (info.size.height.toLong() * OPEN_SIZE / longest).toInt().coerceAtLeast(1))

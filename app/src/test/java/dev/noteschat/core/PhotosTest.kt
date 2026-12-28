@@ -68,6 +68,7 @@ class PhotosTest {
 
     @Test fun `the answer about a photo becomes text`() {
         assertEquals("दूध 2 लीटर\nmilk", Prompt.readFromPhoto("```\nदूध 2 लीटर \n\n milk\n```"))
+        assertEquals("Meeting कल 11 बजे", Prompt.readFromPhoto("Meeting कल ११ बजे"))
         for (nothing in listOf("no text", "No text.", "")) assertEquals("", Prompt.readFromPhoto(nothing))
         assertEquals("There is no text book", Prompt.readFromPhoto("There is no text book"))
     }

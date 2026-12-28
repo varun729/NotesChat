@@ -177,7 +177,7 @@ Gemma writes names as it hears them, so one name can come out in several spellin
 Tap the camera in the input box to take a photo or choose one from the gallery, or share a picture to Notes Chat from another app. Then drag the corners to the part with the text. Gemma, the same model as for the chat, reads it on the phone.
 
 - The text goes to the input box. Nothing is saved until you have checked it and tapped Send, because a model can misread a letter or a digit. You can write above it where it should go, such as "add this to the shopping list:".
-- Hindi in Devanagari, Hindi in Latin letters and English all stay as they are written.
+- Hindi in Devanagari, Hindi in Latin letters and English all stay as they are written. Only Devanagari digits become ordinary ones, so that dates and phone numbers work.
 - The text is saved in the words that you sent. If the model wants to write it differently, the app saves your text instead, and lines that the model leaves out are added below.
 - What a photo says is only ever saved. It can't delete, change or set anything.
 - The cropped photo, at most 2,000 pixels long and without the place where it was taken, goes in the folder `Images` of the vault, and the note gets a line such as `![[Photo 2026-12-28 225700.jpg]]`. As with recordings, a photo is deleted only after you confirm that deletion itself.

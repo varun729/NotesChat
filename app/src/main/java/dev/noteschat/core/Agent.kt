@@ -319,9 +319,9 @@ object Prompt {
         "Hindi in Devanagari stays in Devanagari, and Hindi in Latin letters stays in Latin letters. Copy numbers digit by digit. " +
         "Do not translate, correct, explain or add anything. If there is no text, answer only: no text"
 
-    /** The text in the answer to [READ_PHOTO], or nothing. */
+    /** The text in the answer to [READ_PHOTO], or nothing. The model mixes up 11 and ११, and dates are only found in the first kind. */
     fun readFromPhoto(answer: String): String =
-        answer.replace(Regex("```\\w*"), "").lines().joinToString("\n") { it.trim() }.replace(Regex("\n{2,}"), "\n").trim()
+        answer.replace(Regex("```\\w*"), "").map { if (it in '०'..'९') '0' + (it - '०') else it }.joinToString("").lines().joinToString("\n") { it.trim() }.replace(Regex("\n{2,}"), "\n").trim()
             .let { if (Regex("(?i)\\W*no text\\W*").matches(it)) "" else it }
 
     const val TRANSCRIBE = "Transcribe the following speech segment, in which the speaker mixes Hindi and English. " +

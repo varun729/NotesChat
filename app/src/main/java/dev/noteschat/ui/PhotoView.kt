@@ -26,6 +26,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.noteschat.core.Log
 import java.io.File
+import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -61,7 +62,7 @@ internal fun PhotoView(photo: File, modifier: Modifier = Modifier) {
 private fun picture(photo: File, longest: Int) = produceState<ImageBitmap?>(null, photo, longest) {
     value = withContext(Dispatchers.IO) {
         try {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo)) { decoder, info, _ ->
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(photo.readBytes()))) { decoder, info, _ ->
                 val scale = longest.toFloat() / maxOf(info.size.width, info.size.height)
                 if (scale < 1) decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
             }.asImageBitmap()
