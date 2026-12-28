@@ -175,7 +175,13 @@ object DateCheck {
         DayOfWeek.FRIDAY to "friday|fri|shukra?[vw]aa?r|शुक्रवार", DayOfWeek.SATURDAY to "saturday|${short("sat")}|shani[vw]aa?r|शनिवार",
         DayOfWeek.SUNDAY to "sunday|${short("sun")}|ravi[vw]aa?r|[ie]twaa?r|रविवार|इतवार|एतवार",
     ).mapValues { words(it.value) }
-    private const val MONTHS = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+    private const val MONTHS = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|" +
+        "janvari|farvari|sitambar|aktu[bv]ar|navambar|disambar|जनवरी|फरवरी|फ़रवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|सितम्बर|अक्टूबर|अक्तूबर|नवंबर|नवम्बर|दिसंबर|दिसम्बर"
+    private val hindiMonths = listOf(
+        "janvari जनवरी", "farvari फरवरी फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "sitambar सितंबर सितम्बर", "aktubar aktuvar अक्टूबर अक्तूबर", "navambar नवंबर नवम्बर", "disambar दिसंबर दिसम्बर",
+    ).flatMapIndexed { i, names -> names.split(" ").map { it to Month.of(i + 1) } }.toMap()
+
+    private fun month(name: String): Month = hindiMonths[name.lowercase()] ?: Month.entries.first { it.name.startsWith(name.take(3).uppercase()) }
     private const val NOT_A_TIME = "(?! ?(?:[ap]\\.?m\\b|baje|o'?clock|बजे|[:.]\\d))"
     private val dayMonth = Regex("(?i)$FROM(\\d{1,2})(?:st|nd|rd|th)? (?:of )?($MONTHS)$TO")
     private val monthDay = Regex("(?i)$FROM($MONTHS)\\.? (\\d{1,2})(?:st|nd|rd|th)?\\b$NOT_A_TIME")
@@ -245,7 +251,7 @@ object DateCheck {
         if (offset.containsMatchIn(rest)) return emptyList()
         for ((day, words) in weekdays) take(words) { m -> Named(m.range, "\"${m.value}\"") { it.dayOfWeek == day } }
         fun onDay(m: MatchResult, day: String, month: String): Named {
-            val name = Month.entries.first { it.name.startsWith(month.take(3).uppercase()) }
+            val name = month(month)
             return Named(m.range, "\"${m.value}\"") { it.month == name && it.dayOfMonth == day.toInt() }
         }
         take(dayMonth) { onDay(it, it.groupValues[1], it.groupValues[2]) }
@@ -262,9 +268,9 @@ object DateCheck {
 
     /** The dates in the text, as month and day. */
     fun datesIn(text: String): Set<Pair<Int, Int>> {
-        fun month(name: String) = Month.entries.first { it.name.startsWith(name.take(3).uppercase()) }.value
-        return (dayMonth.findAll(text).map { month(it.groupValues[2]) to it.groupValues[1].toInt() } +
-            monthDay.findAll(text).map { month(it.groupValues[1]) to it.groupValues[2].toInt() } +
+        fun number(name: String) = month(name).value
+        return (dayMonth.findAll(text).map { number(it.groupValues[2]) to it.groupValues[1].toInt() } +
+            monthDay.findAll(text).map { number(it.groupValues[1]) to it.groupValues[2].toInt() } +
             iso.findAll(text).map { it.groupValues[1].toInt() to it.groupValues[2].toInt() }).toSet()
     }
 

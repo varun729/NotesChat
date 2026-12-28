@@ -92,6 +92,16 @@ class ReviewTest {
         assertEquals(LocalDateTime.of(2026, 12, 28, 20, 30), event("dinner kal sadhe 8 baje", form("tomorrow", "8"))!!.start)
     }
 
+    @Test fun `months in Hindi, and a date without a year is never in the past`() {
+        val today = LocalDate.of(2026, 12, 27)
+        for ((said, day) in listOf("बिजली का बिल 14 जनवरी तक भरना है" to "2027-01-14", "29 दिसंबर को शादी" to "2026-12-29", "5 मार्च" to "2027-03-05", "3 farvari ko" to "2027-02-03", "2 मई" to "2027-05-02"))
+            assertEquals(said, LocalDate.parse(day), DateCheck.day(said, today))
+        assertNull(DateCheck.day("मई की छुट्टी", today))
+        // The model says "2026", which nobody wrote.
+        val wrongYear = Answers { intro, q -> if ("Which year" in q) "2026" else form("a date", null, date = "14").answer(intro, q) }
+        assertEquals(LocalDate.of(2027, 1, 14), event("electricity bill by the fourteenth of January", wrongYear)!!.start.toLocalDate())
+    }
+
     @Test fun `a date or a price is not a time`() {
         assertTrue(event("submit the paper by 5 January", form("a date", null, date = "5"))!!.allDay)
         assertTrue(event("renew car insurance by 15 January", form("a date", null, date = "15"))!!.allDay)

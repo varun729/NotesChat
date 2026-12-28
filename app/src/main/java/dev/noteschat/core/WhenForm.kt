@@ -54,7 +54,7 @@ class WhenForm(private val asker: Asker) {
             "today" -> today
             "tomorrow" -> today.plusDays(1)
             "day after tomorrow" -> today.plusDays(2)
-            "a date" -> date(ask, today)
+            "a date" -> date(ask, today, message)
             "another day" -> {
                 val days = (0L..14L).map(today::plusDays)
                 Options.pick(ask, "Which of these days is it?", days.map { it.format(LISTED) } + "none of these")?.let { shown -> days.find { it.format(LISTED) == shown } }
@@ -65,11 +65,12 @@ class WhenForm(private val asker: Asker) {
         }
     }
 
-    private suspend fun date(ask: suspend (String) -> String, today: LocalDate): LocalDate? {
+    private suspend fun date(ask: suspend (String) -> String, today: LocalDate, message: String): LocalDate? {
         val day = Options.pick(ask, "Which day of the month?", (1..31).map { "$it" })?.toInt() ?: return null
         val months = Month.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }
         val month = Options.pick(ask, "Which month?", months)?.let { months.indexOf(it) + 1 } ?: return null
-        val year = Options.pick(ask, "Which year?", listOf("${today.year}", "${today.year + 1}", "not said"))?.toIntOrNull()
+        // The model tends to name this year, although the message does not.
+        val year = if (!Regex("\\b20\\d\\d\\b").containsMatchIn(message)) null else Options.pick(ask, "Which year?", listOf("${today.year}", "${today.year + 1}", "not said"))?.toIntOrNull()
         fun on(year: Int) = runCatching { LocalDate.of(year, month, day) }.getOrNull()
         return if (year != null) on(year) else on(today.year)?.takeIf { it >= today } ?: on(today.year + 1)
     }
