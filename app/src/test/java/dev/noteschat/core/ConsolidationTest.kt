@@ -150,6 +150,16 @@ class ConsolidationTest {
         assertEquals(listOf(listOf(0, 1, 2, 3, 4, 5), listOf(6, 7)), ids(n.subList(0, 6), listOf(n[5], n[6], n[7])))
     }
 
+    @Test fun `a stranger in a larger set is found by a second look`() = kotlinx.coroutines.runBlocking {
+        val n = listOf("Car", "Service", "Trip", "Gym", "Yoga").mapIndexed { i, t -> Note(i.toLong(), t, "text", 0) }
+        val asked = mutableListOf<String>()
+        val found = Consolidation.find(listOf(n.take(3), n.drop(3)), { questions, onAnswer ->
+            questions.forEachIndexed { i, q -> asked += q; onAnswer(i, if ("Trip" in q && "Service" !in q) "Together: none" else if ("Trip" in q) "Together: 1,2,3" else "Together: 1,2") }
+        }) { _, _, _, _ -> }
+        assertEquals(4, asked.size)
+        assertEquals(setOf(listOf("Gym", "Yoga"), listOf("Car", "Service")), found.map { s -> s.map { it.title } }.toSet())
+    }
+
     @Test fun `the reply says what was done`() {
         assertEquals("I compared 14 notes, and Gemma checked the 5 closest sets. None clearly belong together. Nothing was changed.", Consolidation.summary(14, 5, emptyList(), vault = true))
         assertEquals("I compared 1 note, but no two of them are in the same folder, so there was nothing to check. 2 others took no part, because they are daily notes, templates, drawings, empty or very long. Nothing was changed.",

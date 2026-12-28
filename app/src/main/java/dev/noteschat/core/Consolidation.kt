@@ -35,7 +35,7 @@ object Consolidation {
         note.title.lowercase() in linked || note.body.startsWith("---\n") ||
             instructions.contains(note.title, ignoreCase = true) && note.title.length >= 3
 
-    /** Notes to ask the model about. [near] is how close the closest two of them are, and [sure] whether that is enough to expect a match. */
+    /** Notes to ask the model about, the most typical one first. [near] is how close the closest two of them are, and [sure] whether that is enough to expect a match. */
     data class Candidate(val notes: List<Note>, val near: Double, val sure: Boolean)
 
     /**
@@ -61,7 +61,7 @@ object Consolidation {
                     sb != null && sa == null -> if (fits(sb, a)) sb += a
                 }
             }
-            sets.mapTo(sure) { set -> Candidate(set.sorted().map(inFolder::get), set.maxOf { a -> set.filter { it != a }.maxOf { near[a][it] } }, sure = true) }
+            sets.mapTo(sure) { set -> Candidate(set.sortedByDescending { a -> set.sumOf { near[a][it] } }.map(inFolder::get), set.maxOf { a -> set.filter { it != a }.maxOf { near[a][it] } }, sure = true) }
             // Also close ones, if each of the two went into another set.
             pairs.filter { (a, b) -> sets.none { a in it && b in it } }.take(MOST_MORE * MOST_SETS)
                 .mapTo(rest) { (a, b) -> Candidate(listOf(inFolder[a], inFolder[b]), near[a][b], sure = false) }
@@ -72,6 +72,24 @@ object Consolidation {
             c.notes.all { (times[it.id] ?: 0) < 2 }.also { if (it) c.notes.forEach { n -> times.merge(n.id, 1, Int::plus) } }
         }
         return sure.take(MOST_SETS) + more.take(minOf(MOST_MORE, MOST_SETS - minOf(sure.size, MOST_SETS)))
+    }
+
+    /**
+     * Asks the model about each of [sets] and gives what belongs together. In sets of three or more it sometimes lets a
+     * stranger in, so each note of those is compared once more with the most typical one alone.
+     */
+    suspend fun find(
+        sets: List<List<Note>>,
+        ask: suspend (List<String>, (Int, String) -> Unit) -> Unit,
+        onAnswer: (index: Int, asked: List<Note>, together: List<Note>, answer: String) -> Unit,
+    ): List<List<Note>> {
+        val found = mutableListOf<List<Note>>()
+        ask(sets.map(::question)) { i, answer -> parse(answer, sets[i]).let { onAnswer(i, sets[i], it, answer); found += it } }
+        val (large, small) = found.partition { it.size > 2 }
+        val pairs = large.flatMap { set -> set.drop(1).map { listOf(set.first(), it) } }
+        val sure = mutableListOf<List<Note>>()
+        if (pairs.isNotEmpty()) ask(pairs.map(::question)) { i, answer -> parse(answer, pairs[i]).let { onAnswer(sets.size + i, pairs[i], it, answer); sure += it } }
+        return combine(small + sure)
     }
 
     /** What the model said belongs together, with each note in one set only. Sets that share a note become one. */
@@ -113,7 +131,7 @@ object Consolidation {
 
     fun parse(answer: String, set: List<Note>): List<Note> =
         Regex("\\d+").findAll(numbers.find(answer.lines().lastOrNull { it.contains("together", ignoreCase = true) }.orEmpty())?.value.orEmpty())
-            .mapNotNull { n -> n.value.toIntOrNull()?.let { set.getOrNull(it - 1) } }.distinct().toList().takeIf { it.size > 1 }.orEmpty()
+            .mapNotNull { n -> n.value.toIntOrNull()?.let { set.getOrNull(it - 1) } }.distinct().toList().sortedBy(set::indexOf).takeIf { it.size > 1 }.orEmpty()
 
     /**
      * The notes of a vault together with those still in the app, which get negative numbers. Each of the latter is

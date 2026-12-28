@@ -16,13 +16,12 @@ object Consolidate {
             fun pairs(s: List<Note>) = s.indices.flatMap { i -> (i + 1 until s.size).map { j -> setOf(s[i].id, s[j].id) } }
             fun right(p: Set<Long>) = p.map { letter[it] }.toSet().size == 1
             fun count(found: List<List<Note>>) = found.flatMap(::pairs).toSet().let { "right ${it.count(::right)}, wrong ${it.count { p -> !right(p) }}" }
-            val sure = mutableListOf<List<Note>>(); val all = mutableListOf<List<Note>>()
-            gemma.ask(sets.map { Consolidation.question(it.notes) }) { i, answer ->
-                val found = Consolidation.parse(answer, sets[i].notes); all += found; if (sets[i].sure) sure += found
-                println("  %.2f %s %s -> %s   [%s]".format(sets[i].near, if (sets[i].sure) "sure" else "more", sets[i].notes.map { it.title }, found.map { it.title }, answer.trim().replace("\n", " / ").take(260)))
+            val found = Consolidation.find(sets.map { it.notes }, gemma::ask) { i, asked, together, answer ->
+                val what = sets.getOrNull(i)?.let { "%.2f %s".format(it.near, if (it.sure) "sure" else "more") } ?: "again"
+                println("  $what ${asked.map { it.title }} -> ${together.map { it.title }}   [${answer.trim().replace("\n", " / ").take(260)}]")
             }
             val wanted = notes.all().flatMap { x -> notes.all().filter { it.id > x.id && letter[it.id] == letter[x.id] } }.size
-            println("RESULT $file: wanted $wanted. As before: ${count(Consolidation.combine(sure))}. Now: ${count(Consolidation.combine(all))}. ${sets.count { it.sure }} + ${sets.count { !it.sure }} sets, %.0f s".format((System.nanoTime() - t) / 1e9))
+            println("RESULT $file: wanted $wanted. Found: ${count(found)}. ${sets.count { it.sure }} + ${sets.count { !it.sure }} sets, %.0f s".format((System.nanoTime() - t) / 1e9))
         }
         println("CONS_DONE"); gemma.close(); System.exit(0)
     }

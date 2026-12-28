@@ -1123,16 +1123,14 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             val stays = { note: Note ->
                 !(note.id < 0 && note.title.lowercase() in titles) && Consolidation.mustStay(note, linked, _instructions.value)
             }
-            val found = mutableListOf<List<Note>>()
             gemma.reset()
             if (sets.isNotEmpty()) say("Checking set 1 of ${sets.size}\u2026", save = false)
-            gemma.ask(sets.map(Consolidation::question)) { i, answer ->
-                val together = Consolidation.parse(answer, sets[i])
-                Log.i(TAG, "Consolidating: set ${i + 1}, closeness ${"%.2f".format(java.util.Locale.ROOT, candidates[i].near)}, ${sets[i].map { it.title }} -> ${together.map { it.title }} after ${seconds()}: ${answer.trim()}")
-                found += together
-                if (i + 1 < sets.size) say("Checking set ${i + 2} of ${sets.size}\u2026", save = false)
+            val found = Consolidation.find(sets, gemma::ask) { i, asked, together, answer ->
+                val near = candidates.getOrNull(i)?.let { "set ${i + 1}, closeness ${"%.2f".format(java.util.Locale.ROOT, it.near)}" } ?: "once more"
+                Log.i(TAG, "Consolidating: $near, ${asked.map { it.title }} -> ${together.map { it.title }} after ${seconds()}: ${answer.trim()}")
+                say(if (i + 1 < sets.size) "Checking set ${i + 2} of ${sets.size}\u2026" else "Checking the result\u2026", save = false)
             }
-            val groups = Consolidation.combine(found).mapNotNull { Consolidation.group(it, stays) }
+            val groups = found.mapNotNull { Consolidation.group(it, stays) }
             Log.i(TAG, "Consolidating: done after ${seconds()}, ${groups.size} groups to propose")
             edit(reply.id) { m ->
                 m.copy(
