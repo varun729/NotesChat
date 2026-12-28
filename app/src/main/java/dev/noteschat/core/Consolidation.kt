@@ -48,11 +48,10 @@ object Consolidation {
         for (inFolder in notes.groupBy { it.folder }.values.filter { it.size > 1 }) {
             val near = meaning.compare(inFolder.map(::gist), goOn)
             if (!goOn()) return emptyList()
-            val (pairs, others) = inFolder.indices.flatMap { a -> (a + 1 until inFolder.size).map { b -> a to b } }
+            val pairs = inFolder.indices.flatMap { a -> (a + 1 until inFolder.size).map { b -> a to b } }
                 .sortedByDescending { (a, b) -> near[a][b] }
-                .partition { (a, b) -> near[a][b] >= NEAR || sameTitle(inFolder[a], inFolder[b]) }
             val sets = mutableListOf<MutableSet<Int>>()
-            for ((a, b) in pairs) {
+            for ((a, b) in pairs.filter { (a, b) -> near[a][b] >= NEAR || sameTitle(inFolder[a], inFolder[b]) }) {
                 val sa = sets.find { a in it }
                 val sb = sets.find { b in it }
                 fun fits(set: Set<Int>, one: Int) = set.size < MOST && set.map { near[it][one] }.average() >= NEAR
@@ -63,7 +62,8 @@ object Consolidation {
                 }
             }
             sets.mapTo(sure) { set -> Candidate(set.sorted().map(inFolder::get), set.maxOf { a -> set.filter { it != a }.maxOf { near[a][it] } }, sure = true) }
-            others.filter { (a, b) -> sets.none { a in it && b in it } }.take(MOST_MORE * MOST_SETS)
+            // Also close ones, if each of the two went into another set.
+            pairs.filter { (a, b) -> sets.none { a in it && b in it } }.take(MOST_MORE * MOST_SETS)
                 .mapTo(rest) { (a, b) -> Candidate(listOf(inFolder[a], inFolder[b]), near[a][b], sure = false) }
         }
         // One note that is a little like everything must not use up all the places.
@@ -105,8 +105,8 @@ object Consolidation {
         set.forEachIndexed { i, n -> append("${i + 1}. \"${n.title}\": ${start(n, 260)}\n") }
         append("\nFirst write one line for each note with its number and its exact subject, naming the person, place, dish, project or ")
         append("thing it is about. Then write a last line that starts with \"Together:\" and gives the numbers of the notes that have the ")
-        append("same subject, such as \"Together: 1,3\". Two lists for the same purpose, or two notes about the same trip, count as the ")
-        append("same subject. Two dishes, two people or two products do not. If there are none, write \"Together: none\".")
+        append("same subject, such as \"Together: 1,3\". Two lists for the same purpose, such as shopping or exercise, count as the same ")
+        append("subject even if they list different things, and so do two notes about the same trip. Two dishes, two people or two products do not. If there are none, write \"Together: none\".")
     }
 
     private val numbers = Regex("\\d+(?:\\s*(?:,|and|&)\\s*(?:and )?(?:note )?\\d+)*")
