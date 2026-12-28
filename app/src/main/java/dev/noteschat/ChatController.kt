@@ -8,6 +8,7 @@ import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.net.Uri
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.AlarmClock
 import dev.noteschat.core.Agent
 import dev.noteschat.core.AlarmAnswer
@@ -78,7 +79,9 @@ sealed interface ModelState {
     data object Checking : ModelState
     data class Missing(val error: String? = null) : ModelState
     data class Downloading(val bytes: Long, val note: String?) : ModelState
-    data object Loading : ModelState
+
+    /** [first] is the first load on this phone, which prepares the model for its GPU and takes longer. */
+    data class Loading(val first: Boolean) : ModelState
     data object Ready : ModelState
     data class Failed(val error: String) : ModelState
 }
@@ -177,7 +180,6 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     /** Gemma while it writes down speech for a model that can't hear. */
     @Volatile private var listener: GemmaEngine? = null
     private var modelJob: Job? = null
-    private var releaseJob: Job? = null
     @Volatile private var foreground = false
 
     /** Decisions the model has not heard about yet. */
@@ -306,7 +308,6 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     @Synchronized
     fun onForeground() {
         foreground = true
-        releaseJob?.cancel()
         scope.launch {
             _calendar.value = calendarNow()
             tellCalendarChanges()
@@ -315,7 +316,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         loadMissing()
     }
 
-    /** Nothing is loaded in the background, where nobody would free the memory again. */
+    /** Nothing is loaded in the background, where the user would not see what the memory is used for. */
     @Synchronized
     private fun loadMissing() {
         if (!foreground) return
@@ -323,7 +324,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         if (meaning == null && meaningJob?.isActive != true) meaningJob = scope.launch { prepareMeaning() }
     }
 
-    /** The model occupies several gigabytes, so give them back once the app has been unused for a while. */
+    /** The model stays in memory, so that the app is ready when the user comes back. If Android needs the memory, it closes the app. */
     @Synchronized
     fun onBackground() {
         foreground = false
@@ -331,30 +332,6 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         settings.edit().remove(TRYING_PRECISE).commit()
         recorder.stop()
         player.stop()
-        releaseJob?.cancel()
-        releaseJob = scope.launch {
-            delay(5 * 60_000)
-            release()
-        }
-    }
-
-    fun release() {
-        scope.launch {
-            engineLock.withLock {
-                // Decided together with onForeground, so that a user who comes back finds either the model or a new load of it.
-                val (current, similar) = synchronized(this@ChatController) {
-                    if (foreground) return@withLock
-                    (engine to meaning).also {
-                        if (it.first != null) _model.value = ModelState.Checking
-                        if (it.second != null) _meaningState.value = ModelState.Checking
-                        engine = null
-                        meaning = null
-                    }
-                }
-                current?.close()
-                similar?.close()
-            }
-        }
     }
 
     @Synchronized
@@ -471,12 +448,15 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         }
         engineLock.withLock {
             if (engine != null) return
-            _model.value = ModelState.Loading
+            val key = "${_which.value} ${_precise.value}"
+            val since = SystemClock.elapsedRealtime()
+            _model.value = ModelState.Loading(first = key !in settings.getStringSet(LOADED, emptySet()).orEmpty())
             _model.value = try {
                 trying(foreground)
                 engine = loadModel()
                 trying(false)
-                Log.i(TAG, "Loaded ${_which.value}, calendar $usesCalendar")
+                Log.i(TAG, "Loaded ${_which.value}, calendar $usesCalendar, in ${(SystemClock.elapsedRealtime() - since) / 1000} s")
+                settings.edit().putStringSet(LOADED, settings.getStringSet(LOADED, emptySet()).orEmpty() + "${_which.value} ${_precise.value}").apply()
                 ModelState.Ready
             } catch (e: Throwable) { // Includes a missing native library.
                 Log.e(TAG, "Model did not load", e)
@@ -1669,6 +1649,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val OFFER_MEANING = "offerMeaning"
         const val KEEP = "keep_recording"
         const val DRAFT = "draft"
+        const val LOADED = "loaded_models"
         const val UNFILED = "unfiled_recording"
         const val READING = "Reading your notes\u2026"
         const val ONLY_SOUND = "(voice recording)"

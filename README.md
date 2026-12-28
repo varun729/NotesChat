@@ -251,7 +251,7 @@ Earlier, on the first step alone, with thinking off and no tools:
 | Nemotron 3.5 Bolt E4B | 68 of 76 | 19 of 23, 7 wrong |
 | Nemotron-4-Mini-Hindi-4B, for which there is no LiteRT-LM file | 18 of 76 | 2 of 23, 4 wrong |
 
-The model is unloaded when Android needs its memory, or when you come back after more than five minutes in another app, because Android pauses the app in the background. The time taken by the last reply is in the chat screen's menu, and runtime statistics are in logcat under `GemmaEngine`.
+The model stays in memory while you use other apps, so the app is usually ready when you come back. If Android needs the memory, it closes the app, and the model then loads again when you open it. The app also loads it again after about 40 conversations, because the runtime does not give back all of their memory. The time taken by the last reply is in the chat screen's menu, and runtime statistics are in logcat under `GemmaEngine`.
 
 ## Privacy
 

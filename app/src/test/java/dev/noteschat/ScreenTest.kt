@@ -679,6 +679,14 @@ class ScreenTest {
         assertTrue("could not be opened" in controller.voiceProblem.value!! && controller.cropping.value == null)
     }
 
+    @Test fun `only the first load is called a preparation`() {
+        var state by mutableStateOf<ModelState>(ModelState.Loading(first = true))
+        compose.setContent { AppTheme { dev.noteschat.ui.ModelLine(state) {} } }
+        waitFor("Preparing the model for this phone")
+        state = ModelState.Loading(first = false)
+        waitFor("Loading the model into memory")
+    }
+
     @Test fun `the text in the input box stays until the message is stored`() {
         val controller = ChatController(context)
         controller.write("half a thought")

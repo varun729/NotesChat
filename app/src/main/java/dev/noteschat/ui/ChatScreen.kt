@@ -276,12 +276,12 @@ private fun Setup(state: ModelState, controller: ChatController, modifier: Modif
 }
 
 @Composable
-private fun ModelLine(state: ModelState, onRetry: () -> Unit) {
+internal fun ModelLine(state: ModelState, onRetry: () -> Unit) {
     when (state) {
-        ModelState.Loading, ModelState.Checking -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        is ModelState.Loading, ModelState.Checking -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(
-                "Loading the model. The first time takes longest.",
+                if (state is ModelState.Loading && state.first) "Preparing the model for this phone. Later loads are shorter." else "Loading the model into memory",
                 Modifier.padding(top = 6.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
