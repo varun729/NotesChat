@@ -124,7 +124,8 @@ object Consolidation {
         append("\nFirst write one line for each note with its number and its exact subject, naming the person, place, dish, project or ")
         append("thing it is about. Then write a last line that starts with \"Together:\" and gives the numbers of the notes that have the ")
         append("same subject, such as \"Together: 1,3\". Two lists for the same purpose, such as shopping or exercise, count as the same ")
-        append("subject even if they list different things, and so do two notes about the same trip. Two dishes, two people or two products do not. If there are none, write \"Together: none\".")
+        append("subject even if they list different things, and so do two notes about the same trip. Notes about two different people, such as two children, ")
+        append("about two dishes, two products or trips to two places do not. If there are none, write \"Together: none\".")
     }
 
     private val numbers = Regex("\\d+(?:\\s*(?:,|and|&)\\s*(?:and )?(?:note )?\\d+)*")
