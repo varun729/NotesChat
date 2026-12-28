@@ -667,6 +667,7 @@ class ScreenTest {
         assertTrue(File(vault, "Images/${kept.name}").isFile && !kept.exists())
         assertTrue("![[${kept.name}]]" in notes().all().single { it.title == "Photos" }.body)
         waitFor("The photo is saved.")
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Photo").fetchSemanticsNodes().isNotEmpty() }
         shot("29-photo-saved")
     }
 
