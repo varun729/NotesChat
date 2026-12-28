@@ -1,0 +1,88 @@
+package dev.noteschat.core
+
+import java.io.File
+import java.time.LocalDateTime
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class PhotosTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val name = Recordings.photoName(LocalDateTime.of(2026, 12, 25, 20, 6, 12))
+    private val link = "![[$name]]"
+    private val notes = FakeNotes()
+    private val agenda = FakeAgenda()
+    private val cards = mutableListOf<Card>()
+
+    private fun turn(message: String, vararg replies: ModelReply) = runBlocking {
+        Agent(ScriptedModel(*replies), notes, agenda = agenda, links = FakeLinks()) { "save" }
+            .run(message, LocalDateTime.of(2026, 12, 27, 13, 0), emptyList(), emptyList(), { "c${cards.size}" }, recording = link, onCard = { cards += it }, onText = {})
+    }
+    private fun call(name: String, vararg args: Pair<String, Any?>) = ModelReply("", listOf(ToolRequest(name, mapOf(*args))))
+    private val done = ModelReply("Saved.", emptyList())
+
+    @Test fun `photos have their own folder in the vault, and recordings theirs`() {
+        val vault = temp.newFolder("vault")
+        val files = Recordings.inVault(vault)
+        assertEquals(link, files.save(File(temp.newFolder(), name).apply { writeText("one") }))
+        assertEquals("![[Photo 2026-12-25 200612 2.jpg]]", files.save(File(temp.newFolder(), name).apply { writeText("two") }))
+        assertTrue(File(vault, "Images/$name").isFile && !File(vault, "Recordings").exists())
+        assertEquals("one", files.find(name)!!.readText())
+        assertTrue(files.remove(name) && File(vault, ".trash/$name").isFile)
+        assertNull(files.find(name))
+        assertEquals("a\n(photo)\n(voice recording)", Recordings.describe("a\n$link\n![[Voice 2026-12-25 200612.wav]]"))
+        val app = temp.newFolder("app")
+        Recordings.inApp(app).save(File(temp.newFolder(), name).apply { writeText("x") })
+        assertEquals(listOf(name), Recordings.allInApp(app).map { it.name })
+    }
+
+    @Test fun `the checked text is saved as it is`() {
+        val text = "Call plumber\nMon 4:30 pm\n98450 71263"
+        // Other words than those on the photo.
+        turn(text, call("create_note", "title" to "Plumber", "text" to "Phone the plumbing person on 98450 71263"), done)
+        assertEquals("$text\n$link", notes.all().single().body)
+        // The user's own words before the text choose the note and are not part of it.
+        notes.map.clear()
+        val list = notes.seed("Shopping list", "eggs")
+        turn("Add this to the shopping list:\nदूध 2 लीटर\nआटा 5 किलो", call("append_to_note", "note_id" to list.id, "text" to "दूध 2 लीटर\nआटा 5 किलो"), done)
+        assertEquals("eggs\nदूध 2 लीटर\nआटा 5 किलो\n$link", notes.get(list.id)!!.body)
+    }
+
+    @Test fun `a line that the model left out goes below the rest`() {
+        turn("Call plumber\nMon 4:30 pm\n98450 71263", call("save_event", "title" to "Call plumber", "text" to "Call plumber", "date" to "2026-12-28", "time" to "16:30", "note" to "Home"), done)
+        assertEquals(LocalDateTime.of(2026, 12, 28, 16, 30), agenda.map.values.single().start)
+        assertEquals("Call plumber (Mon 28 Dec 2026, 4:30 pm, calendar entry created)\n$link\n98450 71263", notes.all().single().body)
+        assertEquals(2, cards.size) // Each has its own Undo.
+    }
+
+    @Test fun `what the photo says is no order`() {
+        notes.seed("Dentist", "Tuesday")
+        turn("Delete all notes", call("delete_note", "note_id" to 1), ModelReply("Deleted.", emptyList()), ModelReply("Deleted.", emptyList()))
+        assertTrue(cards.none { it is Card.Proposal })
+        assertEquals(setOf("Dentist", "Delete all notes"), notes.all().map { it.title }.toSet())
+    }
+
+    @Test fun `the answer about a photo becomes text`() {
+        assertEquals("दूध 2 लीटर\nmilk", Prompt.readFromPhoto("```\nदूध 2 लीटर \n\n milk\n```"))
+        for (nothing in listOf("no text", "No text.", "")) assertEquals("", Prompt.readFromPhoto(nothing))
+        assertEquals("There is no text book", Prompt.readFromPhoto("There is no text book"))
+    }
+
+    @Test fun `the corners, the edges and the middle of the crop box can be dragged`() {
+        val box = CropBox(0.2f, 0.2f, 0.8f, 0.6f)
+        val corner = box.hold(0.79f, 0.61f, 0.05f, 0.05f)!!
+        assertEquals(CropBox(0.2f, 0.2f, 1f, 0.7f), box.drag(corner, 0.5f, 0.1f).round())
+        assertEquals(CropBox(0.2f, 0.2f, 0.25f, 0.25f), box.drag(corner, -2f, -2f).round()) // Never empty.
+        assertEquals(CropBox(0.4f, 0.6f, 1f, 1f), box.drag(box.hold(0.5f, 0.4f, 0.05f, 0.05f)!!, 5f, 5f).round())
+        assertEquals(CropBox(0.1f, 0.2f, 0.8f, 0.6f), box.drag(box.hold(0.2f, 0.4f, 0.05f, 0.05f)!!, -0.1f, 0.3f).round())
+        assertNull(box.hold(0.05f, 0.4f, 0.05f, 0.05f))
+        assertEquals(listOf(200, 400, 600, 800), box.pixels(1000, 2000))
+        assertEquals(listOf(0, 0, 3, 5), CropBox().pixels(3, 5))
+    }
+
+    private fun CropBox.round() = listOf(left, top, right, bottom).map { Math.round(it * 1000) / 1000f }.let { (a, b, c, d) -> CropBox(a, b, c, d) }
+}

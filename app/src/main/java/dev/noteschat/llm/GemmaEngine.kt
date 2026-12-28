@@ -106,6 +106,7 @@ class GemmaEngine private constructor(
     /** The message being answered, with its context. */
     private var shown = ""
     @Volatile private var stopped = false
+    @Volatile private var reader: Conversation? = null
 
     /** Seconds from sending until the first output, and for the whole turn. */
     var firstOutputSeconds = 0.0
@@ -256,6 +257,32 @@ class GemmaEngine private constructor(
         }.filter { it.isNotEmpty() }.joinToString(" ")
     }
 
+    /** Writes down the text in a photo. It uses a conversation of its own, so what the photo says can't start any tool. */
+    suspend fun read(jpeg: ByteArray): String {
+        stopped = false
+        conversations++
+        val since = SystemClock.elapsedRealtime()
+        val text = StringBuilder()
+        engine.createConversation(
+            ConversationConfig(
+                samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
+                thinkingConfig = ThinkingConfig(enableThinking = false),
+            ),
+        ).use { side ->
+            reader = side
+            try {
+                side.sendMessageStream(Message.user(Contents.of(listOf(Content.ImageBytes(jpeg), Content.Text(Prompt.READ_PHOTO)))), maxOutputToken = MAX_PHOTO_TOKENS)
+                    .buffer(Channel.UNLIMITED)
+                    .collect { text.append(it.toString()) }
+            } finally {
+                reader = null
+            }
+            Log.i(TAG, "photo read in ${(SystemClock.elapsedRealtime() - since) / 1000.0} s, ${side.getTokenCount()} tokens")
+        }
+        if (stopped) throw CancellationException("Stopped")
+        return Prompt.readFromPhoto(text.toString().replace(END_OF_THOUGHT, ""))
+    }
+
     /** Asks questions that have nothing to do with the chat or with each other, without any tools. */
     suspend fun ask(questions: List<String>, onAnswer: (Int, String) -> Unit) {
         stopped = false
@@ -309,6 +336,7 @@ class GemmaEngine private constructor(
     fun stop() {
         stopped = true
         runCatching { conversation?.cancelProcess() }
+        runCatching { reader?.cancelProcess() }
     }
 
     fun reset() {
@@ -333,6 +361,7 @@ class GemmaEngine private constructor(
         private const val TAG = "GemmaEngine"
         private const val END_OF_THOUGHT = "<channel|>"
         private const val MAX_SPEECH_TOKENS = 500
+        private const val MAX_PHOTO_TOKENS = 1200
         private const val DECISION_TOKENS = 12
         private const val MAX_ANSWER_TOKENS = 200
         private const val OPTION_TOKENS = 12
@@ -351,12 +380,14 @@ class GemmaEngine private constructor(
          * [precise] calculates with 32-bit numbers. With 16 bits, the digits in a chat of more than about 2,048 tokens
          * come out wrong on the GPU (LiteRT-LM issues 4001 and 4749), but 32 bits need about 1.7 GB more memory.
          */
-        fun load(which: LocalModel, modelPath: String, instructions: String, reasoning: Boolean, forSpeech: Boolean = false, calendar: Boolean = false, precise: Boolean = false): GemmaEngine {
+        fun load(which: LocalModel, modelPath: String, instructions: String, reasoning: Boolean, forSpeech: Boolean = false, calendar: Boolean = false, precise: Boolean = false, photosOnCpu: Boolean = false): GemmaEngine {
             val engine = Engine(
                 EngineConfig(
                     modelPath = modelPath,
                     backend = Backend.GPU(),
                     audioBackend = if (which.hears) Backend.CPU() else null,
+                    // Like the part for speech, this one is only loaded when it is needed.
+                    visionBackend = if (!which.hears) null else if (photosOnCpu) Backend.CPU() else Backend.GPU(),
                     maxNumTokens = which.contextTokens,
                     activationDataType = if (precise) ActivationDataType.FLOAT32 else null,
                     speculativeDecodingConfig = if (which.hasDrafter) SpeculativeDecodingConfig(SpeculativeDecodingMode.ADAPTIVE) else null,

@@ -172,6 +172,18 @@ Gemma writes names as it hears them, so one name can come out in several spellin
 - Until it is sent, a new recording waits in the app's own storage.
 - Removing a recording that is not sent yet, or cancelling while one is being kept, also asks first.
 
+## Photos
+
+Tap the camera in the input box to take a photo or choose one from the gallery, or share a picture to Notes Chat from another app. Then drag the corners to the part with the text. Gemma, the same model as for the chat, reads it on the phone.
+
+- The text goes to the input box. Nothing is saved until you have checked it and tapped Send, because a model can misread a letter or a digit. You can write above it where it should go, such as "add this to the shopping list:".
+- Hindi in Devanagari, Hindi in Latin letters and English all stay as they are written.
+- The text is saved in the words that you sent. If the model wants to write it differently, the app saves your text instead, and lines that the model leaves out are added below.
+- What a photo says is only ever saved. It can't delete, change or set anything.
+- The cropped photo, at most 2,000 pixels long and without the place where it was taken, goes in the folder `Images` of the vault, and the note gets a line such as `![[Photo 2026-12-28 225700.jpg]]`. As with recordings, a photo is deleted only after you confirm that deletion itself.
+- This model file sees a picture at about 700 by 930 pixels, so a close crop helps with small text.
+- Photos are read on the GPU. If that fails once, the CPU does it from then on.
+
 ## Obsidian vaults
 
 Once a vault is picked, all notes and recordings go into it and nowhere else. If the vault can't be opened later, the app says so and takes no messages until it is back or another one is chosen.

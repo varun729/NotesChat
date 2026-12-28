@@ -6,11 +6,13 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /**
- * Sound files that belong to notes. A note holds a link on a line of its own, in the form that Obsidian
- * plays: `![[Voice 2026-12-25 200612.wav]]`. In a vault, a file that the user has moved is still found by
+ * Sound files and photos that belong to notes. A note holds a link on a line of its own, in the form that Obsidian
+ * plays or shows: `![[Voice 2026-12-25 200612.wav]]` or `![[Photo 2026-12-25 200612.jpg]]`. In a vault, a file that the user has moved is still found by
  * its name, and removed files go to its .trash folder.
  */
-class Recordings private constructor(private val folder: File, private val vault: File?, private val trash: File?) {
+class Recordings private constructor(private val sounds: File, private val photos: File, private val vault: File?, private val trash: File?) {
+
+    private fun folder(name: String) = if (isPhoto(name)) photos else sounds
 
     /** Moves [sound] here and returns the link for the note. */
     fun save(sound: File): String = copy(sound).also { sound.delete() }
@@ -19,19 +21,20 @@ class Recordings private constructor(private val folder: File, private val vault
     fun copy(sound: File): String {
         // Else a vault that was moved away would come back as an empty folder.
         if (vault?.isDirectory == false) throw IOException("The Obsidian vault can't be opened")
-        if (!folder.isDirectory && !folder.mkdirs()) throw IOException("The recordings folder could not be created")
+        val folder = folder(sound.name)
+        if (!folder.isDirectory && !folder.mkdirs()) throw IOException("The folder ${folder.name} could not be created")
         val target = free(folder, sound.name)
         val temporary = File(folder, ".${target.name}.tmp")
         try {
             sound.copyTo(temporary, overwrite = true)
-            if (!temporary.renameTo(target)) throw IOException("The recording could not be saved")
+            if (!temporary.renameTo(target)) throw IOException("${sound.name} could not be saved")
         } finally {
             temporary.delete()
         }
         return "![[${target.name}]]"
     }
 
-    fun find(name: String): File? = File(folder, name).takeIf { it.isFile }
+    fun find(name: String): File? = File(folder(name), name).takeIf { it.isFile }
         ?: vault?.walkTopDown()?.onEnter { it == vault || !it.name.startsWith(".") }?.firstOrNull { it.name == name && it.isFile }
 
     /** Call only after the user confirmed deleting this recording. Returns whether it is gone. */
@@ -43,29 +46,39 @@ class Recordings private constructor(private val folder: File, private val vault
     }
 
     private fun free(folder: File, name: String): File {
-        val stem = name.removeSuffix(".wav")
-        return generateSequence(1) { it + 1 }.map { File(folder, if (it == 1) name else "$stem $it.wav") }.first { !it.exists() }
+        val stem = name.substringBeforeLast('.')
+        val end = name.substringAfterLast('.')
+        return generateSequence(1) { it + 1 }.map { File(folder, if (it == 1) name else "$stem $it.$end") }.first { !it.exists() }
     }
 
     companion object {
-        fun inVault(vault: File) = Recordings(File(vault, "Recordings"), vault, File(vault, ".trash"))
+        fun inVault(vault: File) = Recordings(File(vault, "Recordings"), File(vault, "Images"), vault, File(vault, ".trash"))
 
-        /** For recordings kept in the app, as long as no vault is chosen. */
-        fun inApp(files: File) = Recordings(File(files, "recordings"), null, null)
+        /** For those kept in the app, as long as no vault is chosen. */
+        fun inApp(files: File) = Recordings(File(files, "recordings"), File(files, "images"), null, null)
+
+        /** All that the app itself keeps. */
+        fun allInApp(files: File): List<File> = listOf("recordings", "images").flatMap { folder -> File(files, folder).listFiles { f -> f.isFile && isLink("![[${f.name}]]") }.orEmpty().toList() }
 
         const val MAX_SECONDS = 30
         private val time = DateTimeFormatter.ofPattern("yyyy-MM-dd HHmmss")
-        private val link = Regex("!\\[\\[(Voice \\d{4}-\\d{2}-\\d{2} \\d{6}(?: \\d+)?\\.wav)]]")
+        private const val STAMP = "\\d{4}-\\d{2}-\\d{2} \\d{6}(?: \\d+)?"
+        private val link = Regex("!\\[\\[(Voice $STAMP\\.wav|Photo $STAMP\\.jpg)]]")
 
         fun fileName(now: LocalDateTime) = "Voice ${now.format(time)}.wav"
 
-        /** The names of the recordings linked in [text]. */
+        fun photoName(now: LocalDateTime) = "Photo ${now.format(time)}.jpg"
+
+        fun isPhoto(name: String) = name.endsWith(".jpg")
+
+        /** The names of the recordings and photos linked in [text]. */
         fun isLink(line: String): Boolean = names(line).isNotEmpty()
 
         fun names(text: String): List<String> = link.findAll(text).map { it.groupValues[1] }.toList()
 
         /** The text with something else in place of each link. */
-        fun describe(text: String, words: String = "(voice recording)"): String = link.replace(text, words)
+        fun describe(text: String, words: String? = null): String =
+            link.replace(text) { words ?: if (isPhoto(it.groupValues[1])) "(photo)" else "(voice recording)" }
 
         fun seconds(sound: File): Int = ((sound.length() - 44).coerceAtLeast(0) / (2 * Speech.RATE)).toInt()
     }

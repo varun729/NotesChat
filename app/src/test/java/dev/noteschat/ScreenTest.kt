@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import dev.noteschat.core.Recordings
 import dev.noteschat.core.Card
 import dev.noteschat.core.Change
 import dev.noteschat.core.Consolidation
@@ -622,6 +623,57 @@ class ScreenTest {
         later.send("no")
         compose.waitUntil(10_000) { later.messages.value.size == 9 && !later.busy.value }
         assertEquals(false, later.messages.value[7].newTask)
+    }
+
+    @Test fun `a photo is cropped, waits with the message, and is kept with the note`() {
+        val picture = android.graphics.Bitmap.createBitmap(800, 600, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(picture).apply {
+            drawColor(0xFF8A6A4A.toInt())
+            drawRect(200f, 150f, 600f, 450f, android.graphics.Paint().apply { color = 0xFFFFEF7A.toInt() })
+            drawText("दूध 2 लीटर", 240f, 300f, android.graphics.Paint().apply { textSize = 60f })
+        }
+        val file = File(context.cacheDir, "shared.png").apply { outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+        val controller = ChatController(context)
+        compose.setContent { NotesChatUi(controller) }
+        controller.openPhoto(android.net.Uri.fromFile(file))
+        waitFor("Drag the corners to the text that you want")
+        shot("27-crop")
+        compose.onNodeWithText("Turn").performClick()
+        compose.waitUntil(10_000) { controller.cropping.value!!.photo.width == 600 }
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(null, controller.cropping.value)
+        assertTrue(file.isFile) // The one in the gallery stays.
+
+        controller.openPhoto(android.net.Uri.fromFile(file))
+        compose.waitUntil(10_000) { controller.cropping.value != null }
+        controller.usePhoto(dev.noteschat.core.CropBox(0.25f, 0.25f, 0.75f, 0.75f))
+        compose.waitUntil(10_000) { controller.recording.value != null }
+        val kept = controller.recording.value!!
+        assertTrue(Recordings.isPhoto(kept.name))
+        android.graphics.BitmapFactory.decodeFile(kept.path).let { assertEquals(400 to 300, it.width to it.height) }
+        assertEquals(kept, ChatController(context).recording.value) // After a restart.
+        // One message carries one of them.
+        controller.openPhoto(android.net.Uri.fromFile(file))
+        assertTrue("one photo or recording" in controller.voiceProblem.value.orEmpty())
+        waitFor("Read text")
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Photo").fetchSemanticsNodes().isNotEmpty() }
+        shot("28-photo-waits")
+
+        controller.send("")
+        compose.waitUntil(10_000) { controller.notes.value.any { it.title == "Photos" } && !controller.busy.value }
+        assertEquals("(photo)", controller.messages.value.first { it.fromUser }.text)
+        assertTrue(File(vault, "Images/${kept.name}").isFile && !kept.exists())
+        assertTrue("![[${kept.name}]]" in notes().all().single { it.title == "Photos" }.body)
+        waitFor("The photo is saved.")
+        shot("29-photo-saved")
+    }
+
+    @Test fun `a photo that can't be opened is only reported`() {
+        val file = File(context.cacheDir, "broken.jpg").apply { writeText("no picture") }
+        val controller = ChatController(context)
+        controller.openPhoto(android.net.Uri.fromFile(file))
+        compose.waitUntil(10_000) { controller.voiceProblem.value != null }
+        assertTrue("could not be opened" in controller.voiceProblem.value!! && controller.cropping.value == null)
     }
 
     @Test fun `the text in the input box stays until the message is stored`() {

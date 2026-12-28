@@ -63,6 +63,7 @@ fun NotesChatUi(controller: ChatController) {
         val notes by controller.notes.collectAsState()
         val model by controller.model.collectAsState()
         val busy by controller.busy.collectAsState()
+        val cropping by controller.cropping.collectAsState()
 
         BackHandler(enabled = showNotes || openNote != null) {
             if (openNote != null) openNote = null else showNotes = false
@@ -70,7 +71,9 @@ fun NotesChatUi(controller: ChatController) {
         val note = openNote?.let { id -> notes.firstOrNull { it.id == id } }
         val recordings = remember(controller) { RecordingAccess(controller.player, controller::findRecording) }
         CompositionLocalProvider(LocalRecordings provides recordings) {
+            val crop = cropping
             when {
+                crop != null -> CropScreen(crop.photo, crop.fromCamera, controller::turnPhoto, controller::usePhoto, controller::cancelCrop)
                 showNames -> NamesScreen(
                     saved = names,
                     found = remember(instructions, notes) { Names.found(instructions, notes) },

@@ -725,8 +725,15 @@ private fun SimilarCard(card: Card.Similar, onOpen: () -> Unit, onReplace: () ->
 @Composable
 private fun RecordingCard(card: Card.Recording, onDelete: () -> Unit, onKeep: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val photos = card.names.count(Recordings::isPhoto)
+    val what = when {
+        card.names.size == 1 -> if (photos == 1) "photo" else "recording"
+        photos == 0 -> "${card.names.size} recordings"
+        photos == card.names.size -> "$photos photos"
+        else -> "${card.names.size} photos and recordings"
+    }
     val one = card.names.size == 1
-    CardFrame(colors.error, if (one) "Delete the recording too?" else "Delete the ${card.names.size} recordings too?") {
+    CardFrame(colors.error, "Delete the $what too?") {
         if (card.status == ProposalStatus.PENDING) {
             Text(if (one) "No note uses it any more. It stays until you choose." else "No note uses them any more. They stay until you choose.")
             card.names.forEach { LinkedRecording(it) }
@@ -734,14 +741,14 @@ private fun RecordingCard(card: Card.Recording, onDelete: () -> Unit, onKeep: ()
                 Button(
                     onClick = onDelete,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
-                ) { Text(if (one) "Delete recording" else "Delete recordings") }
+                ) { Text(if (one) "Delete $what" else "Delete them") }
                 OutlinedButton(onClick = onKeep) { Text("Keep") }
             }
         } else {
             Outcome(
                 when (card.status) {
                     ProposalStatus.APPLIED -> "Deleted"
-                    ProposalStatus.DECLINED -> "Kept in the note \"Voice notes\""
+                    ProposalStatus.DECLINED -> "Kept in the note " + listOfNotNull("\"Voice notes\"".takeIf { photos < card.names.size }, "\"Photos\"".takeIf { photos > 0 }).joinToString(" and ")
                     else -> "Nothing was deleted. A note uses it again, or the file has been moved."
                 },
             )

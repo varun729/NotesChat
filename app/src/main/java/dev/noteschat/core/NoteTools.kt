@@ -91,6 +91,26 @@ class NoteTools(
     private val proposed = pending.toMutableSet()
 
     private var recordingUsed = recording == null
+    private val fromPhoto = recording != null && Recordings.names(recording).any(Recordings::isPhoto)
+
+    /** The note that got the photo. */
+    private var photoNote: Long? = null
+
+    /** Lines of the photo that the model has left out go below the rest, because the note should have all of them. */
+    fun addLeftOut() {
+        val note = photoNote?.takeIf { fromPhoto }?.let(notes::get) ?: return
+        val there = NoteSearch.tokens(addedNow.joinToString("\n")).toSet() + Numbers.of(addedNow.joinToString("\n"))
+        val left = userMessage.lines().map(String::trim).filter { line ->
+            val words = NoteSearch.tokens(line)
+            words.isNotEmpty() && (words.count { it in there } * 2 < words.size || Numbers.of(line).any { it.length > 2 && it !in there }) && !request.containsMatchIn(line) &&
+                // The date is in the line of the event already.
+                !(madeNow.isNotEmpty() && (DateCheck.namesDay(line) || DateCheck.namesTime(line)) && line.length < 25 && Numbers.of(line).none { it.length > 4 })
+        }
+        if (left.isEmpty()) return
+        val text = left.joinToString("\n")
+        notes.append(note.id, text) ?: return
+        onCard(Card.Added(newId(), note.id, note.title, text, createdNote = false))
+    }
     private var askedForAll = false
     private val addedNow = mutableSetOf<String>()
     private val onlyAddsRule = kind != Kind.SEVERAL && WithInstructions.onlyAdds(userMessage)
@@ -135,6 +155,8 @@ class NoteTools(
     /** A line with a number that the user never gave is replaced by the user's own words. */
     private fun exact(text: String): String {
         if (MESSAGE_TOKEN in text) return text
+        // The user has checked what was read from the photo, so nobody may write it in other words.
+        if (fromPhoto && !NoteSearch.tokens(userMessage).toSet().containsAll(NoteSearch.tokens(text))) return MESSAGE_TOKEN
         val used = mutableSetOf<String>()
         return text.split("\n").mapNotNull { line ->
             // A long number may also come from a note. A short one is in some note by chance too often.
@@ -350,8 +372,9 @@ class NoteTools(
             if (same == null) entry?.let(calendar::takeBack)
             throw e
         }
+        if (!recordingUsed) photoNote = note.id
         recordingUsed = true
-        addedNow += line
+        addedNow += body.lines()
         failedToWrite = false
         if (entry != null && place == null) links?.put(EventLink(entry.id, note.id, line, entry.title, entry.start, entry.allDay))
         onCard(Card.Added(newId(), note.id, note.title, body, created, entry = entry.takeIf { same == null }))
@@ -482,6 +505,7 @@ class NoteTools(
         val fresh = withoutDuplicates(expand(text), saved, null) ?: return nothingNew()
         val body = withRecording(fresh)
         val note = notes.create(title.oneLine().take(80), body)
+        if (!recordingUsed) photoNote = note.id
         recordingUsed = true
         addedNow += fresh.lines()
         onCard(Card.Added(newId(), note.id, note.title, body, createdNote = true))
@@ -494,6 +518,7 @@ class NoteTools(
         val fresh = withoutDuplicates(expand(text), saved, note.id) ?: return nothingNew()
         val body = withRecording(fresh)
         notes.append(note.id, body) ?: fail("That note no longer exists")
+        if (!recordingUsed) photoNote = note.id
         recordingUsed = true
         addedNow += fresh.lines()
         onCard(Card.Added(newId(), note.id, note.title, body, createdNote = false))
@@ -670,6 +695,7 @@ class NoteTools(
         const val REMINDERS = "Reminders"
         private val SAVING = setOf("create_note", "append_to_note", "save_event")
         private const val TAG = "NoteTools"
+        private val request = Regex("(?i)^(please |pls )?(add|save|put|note|write|keep|file|remind)\\b.*\\b(this|to|in|under|note|list|down)\\b|:\\s*$")
         private val asking = Regex("(?i)^(please )?remind me (to |about |that |of )?")
         val READING = setOf("search_notes", "read_note", "find_events")
         private val ending = Regex("(?i)\\b(stop|do not|don'?t|no longer|not any ?more|never|band karo?|mat)\\b")

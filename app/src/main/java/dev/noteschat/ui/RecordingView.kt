@@ -28,9 +28,10 @@ internal class RecordingAccess(val player: Player, val find: (String) -> File?)
 /** Lets any screen play the recordings linked in a note. */
 internal val LocalRecordings = staticCompositionLocalOf<RecordingAccess?> { null }
 
-/** A recording named in a note. */
+/** A recording or photo named in a note. */
 @Composable
 internal fun LinkedRecording(name: String, color: Color = Color.Unspecified) {
+    if (Recordings.isPhoto(name)) return LinkedPhoto(name)
     val access = LocalRecordings.current
     val file by produceState<File?>(null, name, access) {
         value = withContext(Dispatchers.IO) { access?.find(name) }

@@ -1,18 +1,25 @@
 package dev.noteschat.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import dev.noteschat.ChatController
 import dev.noteschat.R
 import dev.noteschat.VoiceState
@@ -56,6 +65,10 @@ internal fun Composer(ready: Boolean, busy: Boolean, controller: ChatController)
     val askMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) controller.listen() else controller.microphoneRefused()
     }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        if (taken) controller.openPhoto(Uri.fromFile(controller.cameraFile), fromCamera = true)
+    }
+    val choosePhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { controller.openPhoto(it) } }
     val draft by controller.draft.collectAsState()
     val useEarlier by controller.useEarlier.collectAsState()
     val messages by controller.messages.collectAsState()
@@ -89,6 +102,16 @@ internal fun Composer(ready: Boolean, busy: Boolean, controller: ChatController)
         recording = recording,
         player = controller.player,
         onRemoveRecording = controller::removeRecording,
+        onTakePhoto = {
+            controller.cameraFile.parentFile?.mkdirs()
+            try {
+                takePhoto.launch(FileProvider.getUriForFile(context, "${context.packageName}.photos", controller.cameraFile))
+            } catch (_: ActivityNotFoundException) {
+                controller.noCamera()
+            }
+        },
+        onChoosePhoto = { choosePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        onReadPhoto = controller::readPhoto,
     )
 }
 
@@ -113,25 +136,30 @@ internal fun InputBar(
     recording: File?,
     player: Player,
     onRemoveRecording: () -> Unit,
+    onTakePhoto: () -> Unit = {},
+    onChoosePhoto: () -> Unit = {},
+    onReadPhoto: () -> Unit = {},
 ) {
+    val isPhoto = recording != null && Recordings.isPhoto(recording.name)
+    var choose by remember { mutableStateOf(false) }
     var spoken by rememberSaveable { mutableStateOf(false) }
     var askRemove by rememberSaveable { mutableStateOf(false) }
     var askDiscard by rememberSaveable { mutableStateOf(false) }
     if (askRemove && recording != null) {
-        DeleteRecordingDialog("Delete this recording?", "It has not been saved in a note.", "Delete recording", onClose = { askRemove = false }, onRemoveRecording)
+        DeleteRecordingDialog(if (isPhoto) "Remove this photo?" else "Delete this recording?", "It has not been saved in a note.", if (isPhoto) "Remove photo" else "Delete recording", onClose = { askRemove = false }, onRemoveRecording)
     }
     if (askDiscard && voice is VoiceState.Listening) {
         DeleteRecordingDialog("Discard this recording?", "Recording goes on until you choose.", "Discard", onClose = { askDiscard = false }, onSpeechCancel)
     }
     LaunchedEffect(transcript) {
         if (transcript != null) {
-            onText(if (text.isBlank()) transcript else "${text.trimEnd()} $transcript")
+            onText(if (text.isBlank()) transcript else "${text.trimEnd()}${if (isPhoto) "\n" else " "}$transcript")
             spoken = true
             onTranscriptTaken()
         }
     }
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 4.dp)) {
-        val note = if (spoken && text.isNotBlank()) "Written from speech. Check it and fix any mistakes, then send." else problem
+        val note = if (spoken && text.isNotBlank()) (if (isPhoto) "Read from the photo. Compare it, above all the numbers, and fix any mistakes. Then send." else "Written from speech. Check it and fix any mistakes, then send.") else problem
         if (note != null && voice == VoiceState.Idle) {
             Text(
                 note,
@@ -142,7 +170,10 @@ internal fun InputBar(
         }
         if (recording != null && voice == VoiceState.Idle) {
             Row(Modifier.padding(start = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                PlayButton(recording, player, modifier = Modifier.weight(1f))
+                if (isPhoto) {
+                    PhotoView(recording, Modifier.weight(1f, fill = false).heightIn(max = 160.dp))
+                    if (text.isBlank()) TextButton(onClick = onReadPhoto, enabled = ready && !busy) { Text("Read text") }
+                } else PlayButton(recording, player, modifier = Modifier.weight(1f))
                 IconButton(onClick = { askRemove = true }, enabled = !busy) {
                     Icon(painterResource(R.drawable.ic_close), contentDescription = "Remove recording")
                 }
@@ -168,9 +199,9 @@ internal fun InputBar(
                     }
                 }
             }
-            VoiceState.Writing -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            VoiceState.Writing, VoiceState.Reading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Writing down what you said")
+                    Text(if (voice == VoiceState.Reading) "Reading the photo" else "Writing down what you said")
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 TextButton(onClick = onSpeechCancel) { Text("Cancel") }
@@ -185,8 +216,19 @@ internal fun InputBar(
                     modifier = Modifier.weight(1f),
                     placeholder = { Text("Write, ask or speak") },
                     trailingIcon = {
-                        IconButton(onClick = onSpeak, enabled = ready && !busy) {
-                            Icon(painterResource(R.drawable.ic_mic), contentDescription = "Speak")
+                        Row {
+                            Box {
+                                IconButton(onClick = { choose = true }, enabled = recording == null && !busy) {
+                                    Icon(painterResource(R.drawable.ic_photo), contentDescription = "Add a photo")
+                                }
+                                DropdownMenu(expanded = choose, onDismissRequest = { choose = false }) {
+                                    DropdownMenuItem(text = { Text("Take a photo") }, onClick = { choose = false; onTakePhoto() })
+                                    DropdownMenuItem(text = { Text("Choose from gallery") }, onClick = { choose = false; onChoosePhoto() })
+                                }
+                            }
+                            IconButton(onClick = onSpeak, enabled = ready && !busy) {
+                                Icon(painterResource(R.drawable.ic_mic), contentDescription = "Speak")
+                            }
                         }
                     },
                     shape = RoundedCornerShape(24.dp),

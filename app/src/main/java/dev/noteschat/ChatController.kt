@@ -3,6 +3,10 @@ package dev.noteschat
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.net.Uri
 import android.os.Environment
 import android.provider.AlarmClock
 import dev.noteschat.core.Agent
@@ -22,6 +26,8 @@ import dev.noteschat.core.Log
 import dev.noteschat.core.Names
 import dev.noteschat.core.Note
 import dev.noteschat.core.ProposalStatus
+import dev.noteschat.core.CropBox
+import dev.noteschat.core.Decider
 import dev.noteschat.core.Recordings
 import dev.noteschat.core.Similar
 import dev.noteschat.core.Speech
@@ -61,6 +67,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -80,6 +87,9 @@ sealed interface VoiceState {
     /** [mayKeep] is false when a recording is already waiting to be sent. */
     data class Listening(val seconds: Int, val mayKeep: Boolean = true) : VoiceState
     data object Writing : VoiceState
+
+    /** Gemma reads the text in a photo. */
+    data object Reading : VoiceState
 }
 
 /** Whether things with a day or time go in the phone's calendar too. */
@@ -254,7 +264,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         val asked = _messages.value.lastOrNull { it.fromUser }?.text.orEmpty()
         val said = "The app was closed before this was finished. " + when {
             last.cards.isNotEmpty() -> "What it had done by then is shown here."
-            _draft.value.isNotEmpty() || asked.isEmpty() || asked == ONLY_SOUND -> "Please send the message again."
+            _draft.value.isNotEmpty() || asked.isEmpty() || asked == ONLY_SOUND || asked == ONLY_PHOTO -> "Please send the message again."
             else -> "Your message is in the input box again, so that you can send it once more.".also { write(asked) }
         }
         if (started) edit(last.id) { it.copy(text = said) } else add(db.insertMessage(false, said))
@@ -264,6 +274,11 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         if (settings.getBoolean(TRYING, false)) {
             settings.edit().remove(TRYING).putString(MODEL, LocalModel.GEMMA.name).commit()
             _modelNotice.value = "The app closed while ${LocalModel.BOLT.title} was working, so it is back to ${LocalModel.GEMMA.title}."
+        }
+        if (settings.getBoolean(TRYING_PHOTO, false)) { // The app ended while it read one.
+            val onCpu = photosOnCpu || appLogs.mayHaveRunOutOfMemory()
+            Log.w(TAG, "The app ended while it read a photo. On the CPU from now on: $onCpu")
+            settings.edit().remove(TRYING_PHOTO).putBoolean(PHOTOS_ON_CPU, onCpu).commit()
         }
         if (gaveUpPrecise && _modelNotice.value == null) _modelNotice.value = NOT_PRECISE
         scope.launch { countLeft() }
@@ -470,10 +485,27 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         }
     }
 
+    /** Photos are read on the GPU, unless that has failed on this phone. */
+    private val photosOnCpu get() = settings.getBoolean(PHOTOS_ON_CPU, false)
+
+    private fun loadModel(): GemmaEngine = try {
+        loadPrecisely()
+    } catch (e: Throwable) {
+        if (photosOnCpu || !_which.value.hears) throw e
+        Log.e(TAG, "The model did not load. Next try: photos on the CPU", e)
+        settings.edit().putBoolean(PHOTOS_ON_CPU, true).commit()
+        try {
+            loadPrecisely()
+        } catch (again: Throwable) {
+            settings.edit().remove(PHOTOS_ON_CPU).commit() // That was not the reason.
+            throw again
+        }
+    }
+
     /** Gemma first tries 32-bit numbers. If that fails, or the app ended while it tried, it goes on with 16 bits. */
-    private fun loadModel(): GemmaEngine {
+    private fun loadPrecisely(): GemmaEngine {
         fun load(precise: Boolean) =
-            GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value, calendar = usesCalendar, precise = precise)
+            GemmaEngine.load(_which.value, modelFile.file.path, _instructions.value, _reasoning.value, calendar = usesCalendar, precise = precise, photosOnCpu = photosOnCpu)
         if (_which.value != LocalModel.GEMMA || !_precise.value) return load(false)
         try {
             settings.edit().putBoolean(TRYING_PRECISE, foreground).commit()
@@ -700,7 +732,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                     _recording.value = file
                 }
                 _voice.value = VoiceState.Writing
-                val text = if (Speech.isSilent(sound)) "" else engineLock.withLock { writeDown(sound) }
+                val text = if (Speech.isSilent(sound)) "" else engineLock.withLock { byGemma { it.transcribe(sound, knownNames()) } }
                 if (discardSpeech) return@launch // A recording already stored stays, until the user removes it.
                 if (text.isEmpty()) _voiceProblem.value =
                     if (kept) "No speech was heard, but you can still save the recording." else "No speech was heard. Try again closer to the phone."
@@ -718,16 +750,16 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         }
     }
 
-    /** If the model in use can't hear, Gemma takes its place in memory for this, because both do not fit. */
-    private suspend fun writeDown(sound: ShortArray): String {
-        val current = engine ?: return ""
-        if (current.which.hears) return current.transcribe(sound, knownNames())
+    /** If the model in use can't hear or see, Gemma takes its place in memory for this, because both do not fit. */
+    private suspend fun byGemma(work: suspend (GemmaEngine) -> String): String {
+        val current = engine ?: throw IllegalStateException("The model isn't loaded")
+        if (current.which.hears) return work(current)
         engine = null
         current.close()
         try {
-            val gemma = GemmaEngine.load(LocalModel.GEMMA, modelFiles.getValue(LocalModel.GEMMA).file.path, "", reasoning = false, forSpeech = true)
+            val gemma = GemmaEngine.load(LocalModel.GEMMA, modelFiles.getValue(LocalModel.GEMMA).file.path, "", reasoning = false, forSpeech = true, photosOnCpu = photosOnCpu)
             listener = gemma
-            return if (discardSpeech) "" else gemma.transcribe(sound, knownNames())
+            return if (discardSpeech) "" else work(gemma)
         } finally {
             listener?.close()
             listener = null
@@ -735,7 +767,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 try {
                     engine = loadModel()
                 } catch (e: Throwable) {
-                    Log.e(TAG, "Model did not load again after speech", e)
+                    Log.e(TAG, "Model did not load again", e)
                     _model.value = ModelState.Failed(e.message ?: "Unknown error")
                 }
             }
@@ -761,7 +793,140 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         _keepRecording.value = keep
     }
 
-    /** Deletes the recording that has not been sent yet. Call only after the user confirmed it. */
+    // Photos
+
+    /** Where the camera app puts its photo. */
+    val cameraFile = File(context.cacheDir, "camera/photo.jpg")
+
+    /** A photo that the user is cropping. */
+    class Cropping(val photo: Bitmap, val fromCamera: Boolean)
+
+    private val _cropping = MutableStateFlow<Cropping?>(null)
+    val cropping: StateFlow<Cropping?> = _cropping.asStateFlow()
+
+    /** Opens a photo for cropping. Nothing is read or saved before the user has chosen the part. */
+    fun openPhoto(uri: Uri, fromCamera: Boolean = false) {
+        _voiceProblem.value = null
+        if (_recording.value != null) {
+            _voiceProblem.value = "One message can carry one photo or recording. Please send or remove the one below first."
+            return
+        }
+        scope.launch {
+            try {
+                // This also turns a photo that was taken with the phone on its side.
+                val photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val longest = maxOf(info.size.width, info.size.height)
+                    if (longest > OPEN_SIZE) decoder.setTargetSize((info.size.width.toLong() * OPEN_SIZE / longest).toInt().coerceAtLeast(1), (info.size.height.toLong() * OPEN_SIZE / longest).toInt().coerceAtLeast(1))
+                }
+                _cropping.value = Cropping(photo, fromCamera)
+            } catch (e: Exception) {
+                Log.e(TAG, "The photo was not opened", e)
+                _voiceProblem.value = "This photo could not be opened: ${e.message}"
+            } finally {
+                if (fromCamera) cameraFile.delete()
+            }
+        }
+    }
+
+    fun noCamera() {
+        _voiceProblem.value = "No camera app was found."
+    }
+
+    fun turnPhoto() {
+        val old = _cropping.value ?: return
+        val turn = Matrix().apply { postRotate(90f) }
+        _cropping.value = Cropping(Bitmap.createBitmap(old.photo, 0, 0, old.photo.width, old.photo.height, turn, true), old.fromCamera)
+    }
+
+    fun cancelCrop() {
+        _cropping.value = null
+    }
+
+    /** Keeps this part of the photo for the next message, and reads the text in it. */
+    fun usePhoto(box: CropBox) {
+        val photo = _cropping.value?.photo ?: return
+        _cropping.value = null
+        scope.launch {
+            try {
+                val (x, y, w, h) = box.pixels(photo.width, photo.height)
+                val part = Bitmap.createBitmap(photo, x, y, w, h)
+                val scale = minOf(1f, KEEP_SIZE.toFloat() / maxOf(w, h))
+                val small = if (scale == 1f) part else Bitmap.createScaledBitmap(part, (w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1), true)
+                unsentFolder.mkdirs()
+                val file = File(unsentFolder, Recordings.photoName(LocalDateTime.now()))
+                // Written anew, so the place where it was taken is not in the file.
+                file.outputStream().use { check(small.compress(Bitmap.CompressFormat.JPEG, 90, it)) { "The photo could not be stored" } }
+                _recording.value = file
+            } catch (e: Exception) {
+                Log.e(TAG, "The photo was not stored", e)
+                _voiceProblem.value = "The photo could not be stored: ${e.message}"
+                return@launch
+            }
+            read()
+        }
+    }
+
+    /** Reads the text in the photo that waits for the next message. */
+    fun readPhoto() {
+        scope.launch { read() }
+    }
+
+    /** The text only goes to the input box, where the user checks and sends it. */
+    private suspend fun read() {
+        val photo = _recording.value?.takeIf { Recordings.isPhoto(it.name) } ?: return
+        if (!_which.value.hears && !isDownloaded(LocalModel.GEMMA)) {
+            _voiceProblem.value = "${_which.value.title} can't read photos. That needs ${LocalModel.GEMMA.title}, which is not on this phone. You can still write the text yourself."
+            return
+        }
+        // While the camera was open, Android may have freed the memory of the model.
+        _voiceProblem.value = null
+        if (_model.first { it is ModelState.Ready || it is ModelState.Failed || it is ModelState.Missing } !is ModelState.Ready) {
+            _voiceProblem.value = "The model isn't loaded, so the photo was not read. It stays here."
+            return
+        }
+        while (!_busy.compareAndSet(false, true)) _busy.first { !it }
+        discardSpeech = false
+        ReplyService.start(context)
+        _voice.value = VoiceState.Reading
+        try {
+            if (_recording.value != photo) return
+            val jpeg = photo.readBytes()
+            val text = engineLock.withLock {
+                settings.edit().putBoolean(TRYING_PHOTO, true).putBoolean(TRYING_PRECISE, foreground && _which.value == LocalModel.GEMMA && _precise.value).commit()
+                try {
+                    byGemma { it.read(jpeg) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (photosOnCpu) throw e
+                    Log.e(TAG, "The photo was not read on the GPU. Next try: the CPU", e)
+                    settings.edit().putBoolean(PHOTOS_ON_CPU, true).commit()
+                    engine?.close()
+                    engine = null
+                    engine = loadModel()
+                    byGemma { it.read(jpeg) }
+                } finally {
+                    settings.edit().remove(TRYING_PHOTO).remove(TRYING_PRECISE).commit()
+                }
+            }
+            if (discardSpeech || _recording.value != photo) return
+            if (text.isEmpty()) _voiceProblem.value = "No text was found in the photo. You can write something about it, or save only the photo."
+            else _transcript.value = text
+        } catch (_: CancellationException) {
+            // The user cancelled. The photo stays.
+        } catch (e: Throwable) {
+            Log.e(TAG, "The photo was not read", e)
+            if (engine == null) _model.value = ModelState.Failed(e.message ?: "Unknown error")
+            _voiceProblem.value = "The photo could not be read: ${e.message}. It stays here, and you can write the text yourself."
+        } finally {
+            ReplyService.stop()
+            _voice.value = VoiceState.Idle
+            _busy.value = false
+        }
+    }
+
+    /** Deletes the recording or photo that has not been sent yet. Call only after the user confirmed it. */
     fun removeRecording() {
         player.stop()
         _recording.value?.delete()
@@ -795,7 +960,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 val earlier = _messages.value
                 val newTask = !answersCard(text, earlier) && startsTask(earlier, _useEarlier.value)
                 try {
-                    add(db.insertMessage(true, text.ifEmpty { ONLY_SOUND }, newTask))
+                    add(db.insertMessage(true, text.ifEmpty { if (sound != null && Recordings.isPhoto(sound.name)) ONLY_PHOTO else ONLY_SOUND }, newTask))
                 } catch (e: Exception) { // Such as full storage. The text is still in the input box.
                     Log.e(TAG, "The message was not stored", e)
                     _voiceProblem.value = "The message could not be stored: ${e.message}"
@@ -811,13 +976,13 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                     settings.edit().putString(UNFILED, link).commit()
                     _recording.value = null
                 }
-                if (text.isNotEmpty()) answer(text, earlier, newTask, link) else add(db.insertMessage(false, "The recording is saved."))
+                if (text.isNotEmpty()) answer(text, earlier, newTask, link) else add(db.insertMessage(false, "The ${thing(link)} is saved."))
                 link?.let { keepInNote(text, it) }
                 settings.edit().remove(UNFILED).commit()
             } catch (e: IOException) {
                 Log.e(TAG, "The recording was not saved", e)
-                add(db.insertMessage(false, if (link == null) "The recording could not be saved: ${e.message}"
-                    else "The recording is stored, but no note has a link to it: ${e.message}. The app will try again when it starts the next time."))
+                add(db.insertMessage(false, if (link == null) "The ${thing(sound?.name)} could not be saved: ${e.message}"
+                    else "The ${thing(link)} is stored, but no note has a link to it: ${e.message}. The app will try again when it starts the next time."))
             } catch (e: Exception) {
                 Log.e(TAG, "Message failed", e)
             } finally {
@@ -838,12 +1003,12 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         if (reply.cards.any { it is Card.Added && link in it.text }) return
         val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH))
         val body = "$time${if (text.isEmpty()) "" else ": $text"}\n$link"
-        val existing = voiceNotes()
-        val note = addToVoiceNotes(body)
+        val existing = ownNote(link)
+        val note = addToOwnNote(body)
         val card = Card.Added(UUID.randomUUID().toString(), note.id, note.title, body, createdNote = existing == null)
         edit(reply.id) {
             val said = it.text.removeSuffix(Agent.NOTHING_DONE).trim()
-            it.copy(text = if (text.isEmpty()) said else "$said\n\nThe recording is in \"$VOICE_NOTES\".", cards = it.cards + card)
+            it.copy(text = if (text.isEmpty()) said else "$said\n\nThe ${thing(link)} is in \"${note.title}\".", cards = it.cards + card)
         }
         refreshNotes()
     }
@@ -853,7 +1018,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         val link = settings.getString(UNFILED, null) ?: return
         historyLoaded.join()
         try {
-            if (unused(Recordings.names(link)).isNotEmpty()) addToVoiceNotes(link)
+            if (unused(Recordings.names(link)).isNotEmpty()) addToOwnNote(link)
             settings.edit().remove(UNFILED).commit()
             refreshNotes()
         } catch (e: IOException) {
@@ -861,10 +1026,17 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         }
     }
 
-    private fun voiceNotes() = store.all().firstOrNull { it.title.equals(VOICE_NOTES, ignoreCase = true) }
+    private fun thing(link: String?) = if (link != null && ".jpg" in link) "photo" else "recording"
 
-    private fun addToVoiceNotes(body: String): Note =
-        voiceNotes()?.let { store.append(it.id, body) } ?: store.create(VOICE_NOTES, body)
+    /** The note for photos or recordings that belong to no other note. */
+    private fun ownTitle(link: String) = if (thing(link) == "photo") PHOTOS else VOICE_NOTES
+
+    private fun ownNote(link: String) = store.all().firstOrNull { it.title.equals(ownTitle(link), ignoreCase = true) }
+
+    private fun addToOwnNote(body: String): Note = addTo(ownTitle(body), body)
+
+    private fun addTo(title: String, body: String): Note =
+        store.all().firstOrNull { it.title.equals(title, ignoreCase = true) }?.let { store.append(it.id, body) } ?: store.create(title, body)
 
     private fun unused(names: List<String>): List<String> {
         val notes = store.all()
@@ -900,7 +1072,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 // Not "any", so that each one is tried. If one can't be deleted, the question stays.
                 return if (names.map(recordings::remove).all { it }) card.copy(status = ProposalStatus.APPLIED) else card
             }
-            addToVoiceNotes(names.joinToString("\n") { "![[$it]]" })
+            names.groupBy(Recordings::isPhoto).values.forEach { some -> addToOwnNote(some.joinToString("\n") { "![[$it]]" }) }
             return card.copy(status = ProposalStatus.DECLINED)
         } catch (e: IOException) {
             Log.w(TAG, "The recording was left in place", e)
@@ -1050,11 +1222,13 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             )
             _kind.value = null
             trying(foreground)
-            val alarm = alarmIn(text, earlier, gemma)
+            // What a photo says is something to keep. It never gives the app orders.
+            val fromPhoto = recording != null && Recordings.names(recording).any(Recordings::isPhoto)
+            val alarm = if (fromPhoto) null else alarmIn(text, earlier, gemma)
             alarm?.card?.let { card -> edit(reply.id) { it.copy(cards = it.cards + card) } }
             if (alarm != null && !alarm.rest) alarm.text
             else Agent(
-                gemma, store, meaning, decider = gemma, room = gemma.which.room, asker = gemma,
+                gemma, store, meaning, decider = if (fromPhoto) Decider { gemma.decide(it); Kind.SAVE.word } else gemma, room = gemma.which.room, asker = gemma,
                 agenda = phoneCalendar.takeIf { withCalendar }, links = db.links.takeIf { withCalendar },
             ).run(
                 message = text,
@@ -1344,7 +1518,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
 
     /** Sound files in the app that none of the [notes] left in the app has a link to. */
     private fun leftRecordings(notes: List<Note>): List<File> =
-        File(context.filesDir, "recordings").listFiles { f -> f.isFile && f.name.startsWith("Voice ") }.orEmpty()
+        Recordings.allInApp(context.filesDir)
             .filter { sound -> notes.none { sound.name in it.body } }.sortedBy { it.name }
 
     private fun countLeft() {
@@ -1373,9 +1547,9 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         val new = HashMap<Long, Long>()
         try {
             for (note in db.all().reversed()) {
-                val sounds = Recordings.names(note.body).distinct().map { File(context.filesDir, "recordings/$it") }.filter { it.isFile }
+                val sounds = Recordings.names(note.body).distinct().mapNotNull(Recordings.inApp(context.filesDir)::find)
                 val body = sounds.fold(note.body) { text, sound -> text.replace("![[${sound.name}]]", recordings.copy(sound)) }
-                val moved = if (note.title.equals(VOICE_NOTES, ignoreCase = true)) addToVoiceNotes(body) else store.create(note.title, body)
+                val moved = if (note.title.equals(VOICE_NOTES, ignoreCase = true)) addTo(VOICE_NOTES, body) else if (note.title.equals(PHOTOS, ignoreCase = true)) addTo(PHOTOS, body) else store.create(note.title, body)
                 if (!moved.body.endsWith(body.replace("\r\n", "\n").removeSuffix("\n"))) throw IOException("A note was not copied in full")
                 db.deleteIfUnchanged(note)
                 new[-note.id] = moved.id
@@ -1383,7 +1557,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 sounds.filter { sound -> waiting.none { sound.name in it.body } }.forEach { it.delete() }
             }
             for (sound in leftRecordings(emptyList())) {
-                addToVoiceNotes(recordings.copy(sound))
+                addToOwnNote(recordings.copy(sound))
                 sound.delete()
             }
         } catch (e: IOException) {
@@ -1496,6 +1670,14 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val UNFILED = "unfiled_recording"
         const val READING = "Reading your notes\u2026"
         const val ONLY_SOUND = "(voice recording)"
+        const val ONLY_PHOTO = "(photo)"
+        const val PHOTOS = "Photos"
+        const val PHOTOS_ON_CPU = "photos_on_cpu"
+        const val TRYING_PHOTO = "trying_photo"
+
+        /** Longest side in pixels, while cropping and in the note. Gemma itself sees about 700 by 930. */
+        const val OPEN_SIZE = 3000
+        const val KEEP_SIZE = 2000
         const val NOT_PRECISE = "\"Exact numbers\" is off now, because the app ran out of memory or could not use it. Gemma may get digits wrong in long chats. You can turn it on again under Model."
 
         /** Each conversation leaves about 45 MB behind, so after this many the model is loaded anew. */
