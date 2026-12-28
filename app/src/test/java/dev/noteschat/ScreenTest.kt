@@ -636,6 +636,8 @@ class ScreenTest {
         val controller = ChatController(context)
         compose.setContent { NotesChatUi(controller) }
         controller.openPhoto(android.net.Uri.fromFile(file))
+        compose.waitUntil(10_000) { controller.cropping.value != null || controller.voiceProblem.value != null }
+        assertEquals(null, controller.voiceProblem.value)
         waitFor("Drag the corners to the text that you want")
         shot("27-crop")
         compose.onNodeWithText("Turn").performClick()
