@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -572,9 +574,14 @@ class ScreenTest {
         compose.setContent { AppTheme { Surface { androidx.compose.foundation.layout.Column { dev.noteschat.ui.Composer(true, false, controller) } } } }
         waitFor("New task each time")
         shot("24-new-task")
-        compose.onNodeWithText("New task each time").performClick()
-        waitFor("Uses earlier messages")
+        val switch = compose.onNodeWithText("New task each time")
+        switch.assertIsOn().performClick()
+        switch.assertIsOff()
+        shot("25-earlier-messages")
         assertTrue(ChatController(context).useEarlier.value)
+        switch.performClick()
+        switch.assertIsOn()
+        assertTrue(!ChatController(context).useEarlier.value)
     }
 
     @Test fun `the text in the input box stays until the message is stored`() {

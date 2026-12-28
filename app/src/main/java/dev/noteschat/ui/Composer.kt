@@ -9,11 +9,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -58,12 +59,14 @@ internal fun Composer(ready: Boolean, busy: Boolean, controller: ChatController)
     val draft by controller.draft.collectAsState()
     val useEarlier by controller.useEarlier.collectAsState()
     val messages by controller.messages.collectAsState()
-    if (messages.isNotEmpty() && voice == VoiceState.Idle) FilterChip(
-        selected = useEarlier,
-        onClick = { controller.useEarlierMessages(!useEarlier) },
-        label = { Text(if (useEarlier) "Uses earlier messages" else "New task each time") },
-        modifier = Modifier.padding(start = 16.dp),
-    )
+    if (messages.isNotEmpty() && voice == VoiceState.Idle) Row(
+        // The whole row is the switch, for the finger and for TalkBack.
+        Modifier.fillMaxWidth().toggleable(value = !useEarlier, role = Role.Switch) { controller.useEarlierMessages(!it) }.padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("New task each time", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = !useEarlier, onCheckedChange = null, modifier = Modifier.padding(vertical = 8.dp))
+    }
     InputBar(
         text = draft,
         onText = controller::write,

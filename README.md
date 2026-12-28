@@ -103,7 +103,7 @@ Measured with Gemma and reasoning, on two CPU cores, one run each (`scripts/benc
 
 Each message is a task of its own: the model starts afresh and sees none of the chat before it. Only when the app has just asked you something does your answer keep that question in view. Changes that still wait for your answer stay known, too.
 
-To refer to what was said before, as in "and when is it?", tap **New task each time** above the input box. It then says **Uses earlier messages**, and the model sees the last four until you tap it again.
+To refer to what was said before, as in "and when is it?", turn off the switch **New task each time** above the input box. The model then sees the last four messages until you turn it on again.
 
 ## Alarms
 
