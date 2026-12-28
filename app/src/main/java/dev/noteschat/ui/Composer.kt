@@ -142,7 +142,9 @@ internal fun InputBar(
 ) {
     val isPhoto = recording != null && Recordings.isPhoto(recording.name)
     var choose by remember { mutableStateOf(false) }
+    // Where the text came from. It is noted when the text arrives, because the photo or recording can be removed before sending.
     var spoken by rememberSaveable { mutableStateOf(false) }
+    var read by rememberSaveable { mutableStateOf(false) }
     var askRemove by rememberSaveable { mutableStateOf(false) }
     var askDiscard by rememberSaveable { mutableStateOf(false) }
     if (askRemove && recording != null) {
@@ -154,17 +156,22 @@ internal fun InputBar(
     LaunchedEffect(transcript) {
         if (transcript != null) {
             onText(if (text.isBlank()) transcript else "${text.trimEnd()}${if (isPhoto) "\n" else " "}$transcript")
-            spoken = true
+            if (isPhoto) read = true else spoken = true
             onTranscriptTaken()
         }
     }
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 4.dp)) {
-        val note = if (spoken && text.isNotBlank()) (if (isPhoto) "Read from the photo. Compare it, above all the numbers, and fix any mistakes. Then send." else "Written from speech. Check it and fix any mistakes, then send.") else problem
+        val note = when {
+            text.isBlank() || !spoken && !read -> problem
+            spoken && read -> "Written from speech and read from a photo. Check it, above all the numbers, and fix any mistakes. Then send."
+            read -> "Read from a photo. Check it, above all the numbers, and fix any mistakes. Then send."
+            else -> "Written from speech. Check it and fix any mistakes, then send."
+        }
         if (note != null && voice == VoiceState.Idle) {
             Text(
                 note,
                 Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-                color = if (spoken) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                color = if (spoken || read) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -211,7 +218,10 @@ internal fun InputBar(
                     value = text,
                     onValueChange = {
                         onText(it)
-                        if (it.isBlank()) spoken = false
+                        if (it.isBlank()) {
+                            spoken = false
+                            read = false
+                        }
                     },
                     modifier = Modifier.weight(1f),
                     placeholder = { Text("Write, ask or speak") },
@@ -243,6 +253,7 @@ internal fun InputBar(
                         onClick = {
                             onSend(text)
                             spoken = false
+                            read = false
                         },
                         enabled = if (text.isBlank()) recording != null else ready,
                         modifier = Modifier.padding(bottom = 4.dp),

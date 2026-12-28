@@ -679,6 +679,34 @@ class ScreenTest {
         assertTrue("could not be opened" in controller.voiceProblem.value!! && controller.cropping.value == null)
     }
 
+    @Test fun `text from a photo is never called speech`() {
+        var transcript by mutableStateOf<String?>(null)
+        var text by mutableStateOf("")
+        var voice by mutableStateOf<VoiceState>(VoiceState.Reading)
+        var attached by mutableStateOf<File?>(File(context.cacheDir, "Photo 2026-12-28 225700.jpg").apply { writeText("x") })
+        compose.setContent {
+            AppTheme {
+                Surface {
+                    InputBar(text, { text = it }, true, voice != VoiceState.Idle, voice, transcript, null, { transcript = null }, { text = "" }, {}, {}, {}, {}, true, {}, attached, Player(context), { attached = null })
+                }
+            }
+        }
+        waitFor("Reading the photo")
+        transcript = "Call plumber"
+        voice = VoiceState.Idle
+        waitFor("Read from a photo.")
+        // Only the text is wanted, so the photo is removed.
+        attached = null
+        compose.waitForIdle()
+        waitFor("Read from a photo.")
+        compose.onAllNodesWithText("speech", substring = true).assertCountEquals(0)
+        transcript = "kal subah"
+        waitFor("Written from speech and read from a photo.")
+        compose.onNodeWithContentDescription("Send").performClick()
+        transcript = "again"
+        waitFor("Written from speech. Check it")
+    }
+
     @Test fun `only the first load is called a preparation`() {
         var state by mutableStateOf<ModelState>(ModelState.Loading(first = true))
         compose.setContent { AppTheme { dev.noteschat.ui.ModelLine(state) {} } }
