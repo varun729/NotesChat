@@ -11,8 +11,10 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
-    <!-- Used only while a message is answered, so that the reply goes on if the user leaves the app. -->
+    <!-- Used while the model is in memory, so that Android is less likely to close the app, and a reply goes on if the user leaves the app. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Lets the app send an alarm to the clock, after the user confirms it. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
@@ -66,8 +68,12 @@
         </provider>
 
         <service
-            android:name=".ReplyService"
+            android:name=".ModelService"
             android:exported="false"
-            android:foregroundServiceType="shortService" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the language model that runs on the phone in memory, so that the app answers at once" />
+        </service>
     </application>
 </manifest>

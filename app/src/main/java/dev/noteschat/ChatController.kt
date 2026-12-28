@@ -287,6 +287,9 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         scope.launch { countLeft() }
         scope.launch { fileRecording() }
         checkCalendar()
+        scope.launch {
+            _model.collect { model -> ModelService.tell(context) { it.copy(loading = model is ModelState.Loading, ready = model is ModelState.Ready) } }
+        }
         // Version 0.9 kept old texts here. Undoing now works from the vault's trash.
         File(context.filesDir, "undo").deleteRecursively()
         // Gets the changed system prompt ready while the user reads, instead of at the next message.
@@ -305,9 +308,31 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
 
     // Model
 
+    /** Whether to ask now if the app may show its notification. True only once. */
+    fun asksToNotify(): Boolean = !settings.getBoolean(ASKED_TO_NOTIFY, false).also { settings.edit().putBoolean(ASKED_TO_NOTIFY, true).apply() }
+
+    /** Gives back the memory of the model, from the notification. The model is loaded again when the app is opened. */
+    fun freeMemory() {
+        if (foreground || !_busy.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                engineLock.withLock {
+                    Log.i(TAG, "The user frees the memory of the model")
+                    engine?.close()
+                    engine = null
+                    _model.value = ModelState.Checking
+                }
+            } finally {
+                _busy.value = false
+            }
+            loadMissing() // If the app was opened in the meantime.
+        }
+    }
+
     @Synchronized
     fun onForeground() {
         foreground = true
+        ModelService.tell(context) { it.copy(open = true) }
         scope.launch {
             _calendar.value = calendarNow()
             tellCalendarChanges()
@@ -328,6 +353,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     @Synchronized
     fun onBackground() {
         foreground = false
+        ModelService.tell(context) { it.copy(open = false) }
         trying(false) // From here on, the app being closed says nothing about the model.
         settings.edit().remove(TRYING_PRECISE).commit()
         recorder.stop()
@@ -691,7 +717,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         }
         if (engine == null || !_busy.compareAndSet(false, true)) return
         discardSpeech = false
-        ReplyService.start(context)
+        ModelService.tell(context) { it.copy(working = true) }
         player.stop()
         _voiceProblem.value = null
         val mayKeep = _recording.value == null // One message carries one recording.
@@ -724,7 +750,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 Log.e(TAG, "Speech failed", e)
                 _voiceProblem.value = "The speech could not be written down: ${e.message}"
             } finally {
-                ReplyService.stop()
+                ModelService.tell(context) { it.copy(working = false) }
                 _voice.value = VoiceState.Idle
                 _busy.value = false
             }
@@ -869,7 +895,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         }
         while (!_busy.compareAndSet(false, true)) _busy.first { !it }
         discardSpeech = false
-        ReplyService.start(context)
+        ModelService.tell(context) { it.copy(working = true) }
         _voice.value = VoiceState.Reading
         try {
             if (_recording.value != photo) return
@@ -902,7 +928,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             if (engine == null) _model.value = ModelState.Failed(e.message ?: "Unknown error")
             _voiceProblem.value = "The photo could not be read: ${e.message}. It stays here, and you can write the text yourself."
         } finally {
-            ReplyService.stop()
+            ModelService.tell(context) { it.copy(working = false) }
             _voice.value = VoiceState.Idle
             _busy.value = false
         }
@@ -933,7 +959,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         if ((text.isEmpty() && sound == null) || !checkVault() || !_busy.compareAndSet(false, true)) return
         stopRequested = false
         _voiceProblem.value = null
-        ReplyService.start(context)
+        ModelService.tell(context) { it.copy(working = true) }
         player.stop()
         scope.launch {
             var link: String? = null
@@ -968,7 +994,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             } catch (e: Exception) {
                 Log.e(TAG, "Message failed", e)
             } finally {
-                ReplyService.stop()
+                ModelService.tell(context) { it.copy(working = false) }
                 _busy.value = false
             }
         }
@@ -1076,6 +1102,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             return@withLock say("This needs the small model that compares notes by meaning. Tap \"Spot similar notes\" in the menu to download it, then ask again. Nothing was changed.")
         }
         if (stopRequested) return@withLock say("Stopped. Nothing was changed.")
+        val since = SystemClock.elapsedRealtime()
+        fun seconds() = "${(SystemClock.elapsedRealtime() - since) / 1000.0} s"
         try {
             val inApp = if (_vault.value == null) emptyList() else db.all()
             val inVault = store.all()
@@ -1084,7 +1112,10 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             val all = if (inApp.isEmpty()) inVault else Consolidation.together(inVault, inApp, similar)
             val notes = Consolidation.eligible(all).take(Consolidation.MOST_NOTES)
             say("Comparing ${notes.size} notes\u2026", save = false)
-            val sets = Consolidation.candidates(notes, similar) { !stopRequested }.take(Consolidation.MOST_SETS)
+            Log.i(TAG, "Consolidating: ${all.size} notes, ${notes.size} take part, in ${notes.distinctBy { it.folder }.size} folders, $move still in the app")
+            val candidates = Consolidation.candidates(notes, similar) { !stopRequested }
+            val sets = candidates.map { it.notes }
+            Log.i(TAG, "Consolidating: compared after ${seconds()}, ${candidates.count { it.sure }} close sets and ${candidates.count { !it.sure }} more pairs to check")
             if (stopRequested) throw CancellationException("Stopped")
             val linked = store.linked()
             val titles = inVault.map { it.title.lowercase() }.toSet()
@@ -1092,22 +1123,29 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             val stays = { note: Note ->
                 !(note.id < 0 && note.title.lowercase() in titles) && Consolidation.mustStay(note, linked, _instructions.value)
             }
-            val groups = mutableListOf<Consolidation.Group>()
+            val found = mutableListOf<List<Note>>()
             gemma.reset()
             if (sets.isNotEmpty()) say("Checking set 1 of ${sets.size}\u2026", save = false)
             gemma.ask(sets.map(Consolidation::question)) { i, answer ->
-                Consolidation.group(Consolidation.parse(answer, sets[i]), stays)?.let(groups::add)
+                val together = Consolidation.parse(answer, sets[i])
+                Log.i(TAG, "Consolidating: set ${i + 1}, closeness ${"%.2f".format(java.util.Locale.ROOT, candidates[i].near)}, ${sets[i].map { it.title }} -> ${together.map { it.title }} after ${seconds()}: ${answer.trim()}")
+                found += together
                 if (i + 1 < sets.size) say("Checking set ${i + 2} of ${sets.size}\u2026", save = false)
             }
+            val groups = Consolidation.combine(found).mapNotNull { Consolidation.group(it, stays) }
+            Log.i(TAG, "Consolidating: done after ${seconds()}, ${groups.size} groups to propose")
             edit(reply.id) { m ->
                 m.copy(
-                    text = Consolidation.summary(notes.size, groups, vault = _vault.value != null, move = move) +
-                        if (sets.size == Consolidation.MOST_SETS) " There may be more. You can ask again afterwards." else "",
+                    text = Consolidation.summary(
+                        notes.size, sets.size, groups, vault = _vault.value != null, move = move,
+                        by = if (gemma.which == LocalModel.GEMMA) "Gemma" else gemma.which.title, leftOut = all.size - notes.size,
+                    ) + if (candidates.count { it.sure } == Consolidation.MOST_SETS) " There may be more. You can ask again afterwards." else "",
                     cards = if (groups.isEmpty() && move == 0) emptyList()
                     else listOf(Card.Plan(UUID.randomUUID().toString(), groups.map(Consolidation::planned), move = move)),
                 )
             }
         } catch (e: CancellationException) {
+            Log.i(TAG, "Consolidating: stopped after ${seconds()}")
             say("Stopped. Nothing was changed.")
         } catch (e: Exception) {
             Log.e(TAG, "No plan was made", e)
@@ -1642,6 +1680,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val TRYING = "trying"
         const val PRECISE = "precise"
         const val TRYING_PRECISE = "trying_precise"
+        private const val ASKED_TO_NOTIFY = "asked_to_notify"
         const val EARLIER = "use_earlier"
         const val VAULT = "vault"
         const val INSTRUCTIONS = "text"

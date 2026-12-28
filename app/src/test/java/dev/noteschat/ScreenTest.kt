@@ -835,7 +835,7 @@ class ScreenTest {
         val car = notes.create("Car", "Tyres 33 psi")
         val service = notes.create("Car service", "12 January")
         val groups = listOf(Consolidation.Group(dentist, listOf(tooth)), Consolidation.Group(car, listOf(service)))
-        val message = db.insertMessage(false, Consolidation.summary(12, groups, vault = true))
+        val message = db.insertMessage(false, Consolidation.summary(12, 7, groups, vault = true))
         db.updateMessage(message.copy(cards = listOf(Card.Plan("p", groups.map(Consolidation::planned)))))
         fun state() = notes().all().associate { it.title to it.body }
         val start = state()
@@ -872,7 +872,7 @@ class ScreenTest {
         val groups = listOf("Health", "").map { folder ->
             Consolidation.group(all.filter { it.folder == folder && it.title != "Wifi" }) { false }!!
         }
-        val message = db.insertMessage(false, Consolidation.summary(5, groups, vault = true, move = 3))
+        val message = db.insertMessage(false, Consolidation.summary(5, 3, groups, vault = true, move = 3))
         db.updateMessage(message.copy(cards = listOf(Card.Plan("p", groups.map(Consolidation::planned), move = 3))))
         val controller = ChatController(context)
         compose.setContent { NotesChatUi(controller) }

@@ -1,0 +1,14 @@
+a|To-do List|- [ ] call the plumber;- [ ] renew the car insurance;- [ ] book the vaccine slot
+a|Pending kaam|gas booking;society maintenance bharna hai
+b|Anaya school|PTM on Saturday at 10;Science project on volcano
+b|class 4 syllabus|Chapter 6 fractions;Anaya ka unit test 18 January ko
+c|Terrace waterproofing|Quote 42000 from Selvam;Start after the rains
+c|Selvam contractor|98450 00000;advance 10000 diya
+d|Wifi|Guest network mango-4471
+e|Bread recipe|500 g flour;7 g yeast;rest one hour
+f|Passport renewal|Appointment at Lalbagh office;carry old passport
+g|Protein sources|Soya chunks;Chana;Greek yogurt
+h|Interview questions|Explain cache coherence;What is false sharing
+i|Ooty hotels|Savoy;Sterling Fern Hill
+j|Cricket coaching|Tuesday and Thursday 5 pm;fees 2500
+k|Gift ideas|Ceramic mug for Leela

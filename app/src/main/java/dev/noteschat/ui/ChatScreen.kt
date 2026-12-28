@@ -1,8 +1,11 @@
 package dev.noteschat.ui
 
 import java.time.LocalDate
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -108,6 +111,10 @@ fun ChatScreen(
     var showLogs by rememberSaveable { mutableStateOf(false) }
     if (showLogs) LogsDialog(controller) { showLogs = false }
     var showVault by remember { mutableStateOf(false) }
+    val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {} // The app works the same without it.
+    LaunchedEffect(model is ModelState.Ready) {
+        if (model is ModelState.Ready && controller.asksToNotify()) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
 
     Scaffold(
         topBar = {

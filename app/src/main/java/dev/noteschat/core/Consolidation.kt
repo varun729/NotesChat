@@ -35,14 +35,22 @@ object Consolidation {
         note.title.lowercase() in linked || note.body.startsWith("---\n") ||
             instructions.contains(note.title, ignoreCase = true) && note.title.length >= 3
 
-    /** Sets of notes close in meaning, within one folder. The model then decides about each set. */
-    fun candidates(notes: List<Note>, meaning: Meaning, goOn: () -> Boolean = { true }): List<List<Note>> =
-        notes.groupBy { it.folder }.values.filter { it.size > 1 }.flatMap { inFolder ->
+    /** Notes to ask the model about. [near] is how close the closest two of them are, and [sure] whether that is enough to expect a match. */
+    data class Candidate(val notes: List<Note>, val near: Double, val sure: Boolean)
+
+    /**
+     * Sets of notes close in meaning, within one folder, and after them the closest pairs of the rest, because the
+     * small model does not see everything that belongs together. The model then decides about each.
+     */
+    fun candidates(notes: List<Note>, meaning: Meaning, goOn: () -> Boolean = { true }): List<Candidate> {
+        val sure = mutableListOf<Candidate>()
+        val rest = mutableListOf<Candidate>()
+        for (inFolder in notes.groupBy { it.folder }.values.filter { it.size > 1 }) {
             val near = meaning.compare(inFolder.map(::gist), goOn)
             if (!goOn()) return emptyList()
-            val pairs = inFolder.indices.flatMap { a -> (a + 1 until inFolder.size).map { b -> a to b } }
-                .filter { (a, b) -> near[a][b] >= NEAR || sameTitle(inFolder[a], inFolder[b]) }
+            val (pairs, others) = inFolder.indices.flatMap { a -> (a + 1 until inFolder.size).map { b -> a to b } }
                 .sortedByDescending { (a, b) -> near[a][b] }
+                .partition { (a, b) -> near[a][b] >= NEAR || sameTitle(inFolder[a], inFolder[b]) }
             val sets = mutableListOf<MutableSet<Int>>()
             for ((a, b) in pairs) {
                 val sa = sets.find { a in it }
@@ -54,8 +62,34 @@ object Consolidation {
                     sb != null && sa == null -> if (fits(sb, a)) sb += a
                 }
             }
-            sets.map { set -> set.sorted().map(inFolder::get) }
+            sets.mapTo(sure) { set -> Candidate(set.sorted().map(inFolder::get), set.maxOf { a -> set.filter { it != a }.maxOf { near[a][it] } }, sure = true) }
+            others.filter { (a, b) -> sets.none { a in it && b in it } }.take(MOST_MORE * MOST_SETS)
+                .mapTo(rest) { (a, b) -> Candidate(listOf(inFolder[a], inFolder[b]), near[a][b], sure = false) }
         }
+        // One note that is a little like everything must not use up all the places.
+        val times = HashMap<Long, Int>()
+        val more = rest.sortedByDescending { it.near }.filter { c ->
+            c.notes.all { (times[it.id] ?: 0) < 2 }.also { if (it) c.notes.forEach { n -> times.merge(n.id, 1, Int::plus) } }
+        }
+        return sure.take(MOST_SETS) + more.take(minOf(MOST_MORE, MOST_SETS - minOf(sure.size, MOST_SETS)))
+    }
+
+    /** What the model said belongs together, with each note in one set only. Sets that share a note become one. */
+    fun combine(found: List<List<Note>>): List<List<Note>> {
+        val sets = mutableListOf<List<Note>>()
+        for (new in found.filter { it.size > 1 }) {
+            val shared = sets.filter { set -> set.any { a -> new.any { it.id == a.id } } }
+            val all = (shared.flatten() + new).distinctBy { it.id }
+            if (all.size <= MOST) {
+                sets.removeAll(shared)
+                sets += all
+            } else {
+                val taken = shared.flatten().map { it.id }.toSet()
+                new.filter { it.id !in taken }.takeIf { it.size > 1 }?.let(sets::add)
+            }
+        }
+        return sets
+    }
 
     private fun sameTitle(a: Note, b: Note) = a.titleWords.isNotEmpty() && a.titleWords == b.titleWords
 
@@ -129,6 +163,9 @@ object Consolidation {
     const val MOST_NOTES = 1500
     const val MOST_SETS = 20
 
+    /** How many pairs the model is asked about although they are not very close. */
+    const val MOST_MORE = 8
+
     private val asked = Regex(
         "(?i)\\b(consolidate|merge|combine|tidy( up)?|organi[sz]e|clean up|declutter)\\b[^.?\\n]{0,20}" +
             "\\b((all|saare|sab|my|mere|the)( of)?( my| the| mere)?( obsidian)? notes|(my |the |entire |whole |obsidian )*vault)\\b",
@@ -149,18 +186,28 @@ object Consolidation {
         group.keep.id, group.keep.title, group.merge.map { it.id }, group.merge.map { it.title }, mark(listOf(group.keep) + group.merge),
     )
 
-    /** What the user reads before deciding. */
-    fun summary(looked: Int, groups: List<Group>, vault: Boolean, move: Int = 0): String {
+    /** What the user reads before deciding. It says what was done: how many notes were compared, and how many sets [by] was asked about. */
+    fun summary(looked: Int, checked: Int, groups: List<Group>, vault: Boolean, move: Int = 0, by: String = "Gemma", leftOut: Int = 0): String {
+        fun notes(n: Int) = if (n == 1) "1 note" else "$n notes"
         val moving = when (move) {
             0 -> ""
             1 -> "1 note is still in the app and would move to the vault. "
             else -> "$move notes are still in the app and would move to the vault. "
         }
-        if (groups.isEmpty()) return "I looked at $looked notes and found none that clearly belong together. " +
+        val done = "I compared ${notes(looked)}" + when (checked) {
+            0 -> ", but no two of them are in the same folder, so there was nothing to check. "
+            1 -> ", and $by checked the closest set. "
+            else -> ", and $by checked the $checked closest sets. "
+        } + when (leftOut) {
+            0 -> ""
+            1 -> "1 other took no part, because it is a daily note, a template, a drawing, empty or very long. "
+            else -> "$leftOut others took no part, because they are daily notes, templates, drawings, empty or very long. "
+        }
+        if (groups.isEmpty()) return done + (if (checked > 0) "None clearly belong together. " else "") +
             if (move == 0) "Nothing was changed." else moving + "Nothing has changed yet."
         val gone = groups.sumOf { it.merge.size }
         val repeats = groups.sumOf { join(it).repeats }
-        return "I looked at $looked notes. $moving${gone + groups.size} ${if (move > 0) "notes" else "of them"} could become ${groups.size}. " +
+        return "$done$moving${notes(gone + groups.size)} could become ${groups.size}. " +
             "Each note below takes in the others, under a heading with their old title. " +
             "The text stays word for word" + (if (repeats > 0) ", except for $repeats exact ${if (repeats == 1) "repeat" else "repeats"}" else "") + ". " +
             (if (vault) "The files that are no longer needed move to the vault's .trash folder. " else "") +

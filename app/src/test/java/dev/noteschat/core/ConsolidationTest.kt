@@ -114,7 +114,46 @@ class ConsolidationTest {
         file("Home/Plan.md", "text")
         file("Home/Plans.md", "text")
         val sets = Consolidation.candidates(Consolidation.eligible(notes.all()), alike)
-        assertEquals(listOf(setOf("Home")), sets.map { s -> s.map { it.folder }.toSet() })
+        assertEquals(listOf(setOf("Home")), sets.map { s -> s.notes.map { it.folder }.toSet() })
+    }
+
+    /** Closeness by the numbers in the titles: "A 10" and "B 12" are 0.98 alike. */
+    private val byNumber = object : Meaning {
+        private fun number(text: String) = text.substringAfter(' ').substringBefore(':').toDouble()
+        override fun scores(text: String, lines: List<String>) = DoubleArray(lines.size) { 1 - Math.abs(number(text) - number(lines[it])) / 100 }
+    }
+
+    private fun sets(vararg titles: String) =
+        Consolidation.candidates(titles.mapIndexed { i, t -> Note(i + 1L, t, "text", i.toLong()) }, byNumber)
+            .map { c -> (if (c.sure) "" else "? ") + c.notes.joinToString("+") { it.title.substringBefore(' ') } }
+
+    @Test fun `the closest pairs are checked even if none is close`() {
+        assertEquals(listOf("A+B", "? B+C"), sets("A 0", "B 10", "C 40").take(2))
+        assertEquals(listOf("? A+B", "? B+C", "? A+C"), sets("A 0", "B 30", "C 65"))
+        assertEquals(emptyList<String>(), sets("A 0"))
+    }
+
+    @Test fun `few pairs are added, and no note is in all of them`() {
+        val far = (0 until 40).map { "N$it ${it * 25}" }.toTypedArray()
+        val some = sets(*far)
+        assertEquals(Consolidation.MOST_MORE, some.size)
+        assertTrue(some.all { it.startsWith("? ") })
+        assertTrue(some.flatMap { it.drop(2).split("+") }.groupingBy { it }.eachCount().values.all { it <= 2 })
+        assertEquals(Consolidation.MOST_SETS, sets(*(0 until 60).map { "N$it ${it / 2 * 50}" }.toTypedArray()).size)
+    }
+
+    @Test fun `each note ends up in one set only`() {
+        val n = (0..9).map { Note(it.toLong(), "N$it", "text", 0) }
+        fun ids(vararg found: List<Note>) = Consolidation.combine(found.toList()).map { s -> s.map { it.id.toInt() } }
+        assertEquals(listOf(listOf(3, 4), listOf(0, 1, 2)), ids(listOf(n[0], n[1]), emptyList(), listOf(n[3], n[4]), listOf(n[1], n[2])))
+        assertEquals(listOf(listOf(0, 1, 3, 4)), ids(listOf(n[0], n[1]), listOf(n[3], n[4]), listOf(n[1], n[3])))
+        assertEquals(listOf(listOf(0, 1, 2, 3, 4, 5), listOf(6, 7)), ids(n.subList(0, 6), listOf(n[5], n[6], n[7])))
+    }
+
+    @Test fun `the reply says what was done`() {
+        assertEquals("I compared 14 notes, and Gemma checked the 5 closest sets. None clearly belong together. Nothing was changed.", Consolidation.summary(14, 5, emptyList(), vault = true))
+        assertEquals("I compared 1 note, but no two of them are in the same folder, so there was nothing to check. 2 others took no part, because they are daily notes, templates, drawings, empty or very long. Nothing was changed.",
+            Consolidation.summary(1, 0, emptyList(), vault = true, leftOut = 2))
     }
 
     @Test fun `only the last line of the model's answer counts`() {
