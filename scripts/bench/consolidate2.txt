@@ -1,0 +1,30 @@
+a|Water purifier|Filter changed in October;Service number 1800 555 210
+a|RO purifier service|Next service in April;Ask about the noise
+b|Priya wedding|Gift: silver bowl;Function on 14 February at 7 pm
+b|Priya ki shaadi|Kurta ironing;book cab for 6 pm
+c|Rohit birthday|Party on 3 March;order chocolate cake
+d|RISC-V vector notes|vsetvli sets the element width;LMUL groups registers
+d|RVV basics|Vector length agnostic code;LMUL can be fractional
+e|ARM SVE notes|Predicate registers;First fault loads
+f|Monthly expenses|Milk 2100;Maid 5000;Petrol 6000
+f|Kharcha December|Electricity 3200;School bus 4000
+g|Passwords hint|Bank: the usual with 7
+h|Landlord|Rent by the 5th;Name is Mr Pinto
+h|Flat rent|Rent goes up in June;Mr Pinto wants a cheque
+i|Rajma|Soak overnight;Add amchur
+j|Idli batter|Three parts rice, one part urad;Ferment 10 hours
+k|Team meeting|Discuss roadmap;Demo by Anil
+l|Doctor questions|Ask about vitamin D;Knee pain while running
+l|Ask the doctor|Vitamin D dose;Is the knee brace needed
+m|Mom medicines|BP tablet morning;Calcium at night
+n|Dad medicines|Eye drops twice a day;Aspirin after lunch
+o|Podcast ideas|Interview a chip designer;Episode on memory walls
+o|Podcast episode list|Memory walls;History of RISC
+p|Delhi trip|Metro card;Visit Lodhi garden
+q|Jaipur trip|Amber fort;Buy a quilt
+r|Bike|Chain oil every month;Puncture repair kit
+s|Quotes|Simplicity is prerequisite for reliability
+t|Garden|Tulsi needs sun;New pots
+t|Plants to buy|Snake plant;Tulsi;Pots for the balcony garden
+u|Meeting with principal|Ask about bus timing;Ask for homework policy
+v|Song list|Old Kishore songs;Piano covers

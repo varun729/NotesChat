@@ -125,7 +125,8 @@ The app logs what it does: each message, what the model asked for and got, error
 
 *Consolidate notes* in the menu, or "consolidate all my notes" in the chat, looks for notes that belong together. With a vault, the plan covers the notes in the vault together with any that are still in the app, and those move to the vault first. Without one, it covers the notes in the app. It first describes the plan: how many notes would become how many, and which note takes in which. Each set has a checkbox. Nothing changes before the user confirms.
 
-- **Finding:** EmbeddingGemma 2 proposes sets of notes close in meaning, within one folder. Gemma 4 then names the subject of each note and says which have the same one. On two made-up vaults (68 notes) it found 16 of 23 pairs that belong together, and joined no wrong ones.
+- **Finding:** EmbeddingGemma 2 proposes sets of notes close in meaning, within one folder, and up to 8 of the closest pairs that are not in a set together, however close they are. Gemma 4 then names the subject of each note and says which have the same one. If it puts three or more together, each is compared once more with the most typical one. On three made-up vaults (79 notes) it proposed 24 of 26 pairs that belong together, and one note too many: the school notes of two children became one set. Version 0.21 found 18 and no wrong ones. `scripts/bench/Consolidate.kt` measures this.
+- **The reply** says how many notes were compared, how many sets Gemma checked and how many notes took no part. The logs have each set with Gemma's answer.
 - **Joining** (`core/Consolidation.kt`) is done by code, not by a model. The longest note stays and takes in the others word for word, each under a heading with its old title. Exact repeats of a line are left out only between plain lists with the same title. The other files move to `.trash`.
 - **Left alone:** notes that others or a canvas link to, notes with properties, and notes named in the instructions are never merged away, but can take in others. Daily notes, templates, drawings, empty and very long notes take no part.
 - **Undo** puts all files back, unless the joined note was edited since or `.trash` was emptied. The version of the joined note from before is kept in `.trash` too. Notes that moved to the vault stay there. Without a vault, the old versions are kept in the app until the chat is cleared.
@@ -219,7 +220,7 @@ LiteRT-LM calculates with 16-bit numbers on the GPU. With Gemma 4, digits then c
 - Dates and times come from short questions, far below that limit.
 - `core/Numbers` compares every number that goes into a note with the user's message. A line with another number is replaced by the user's own words. If an answer has a number that is not in the notes, the lines from the notes follow it.
 
-While a message is answered, a foreground service (`ReplyService`) keeps the app running if the user leaves it, for up to about three minutes.
+While the model is in memory or a message is answered, a foreground service (`ModelService`) with a silent notification runs. A reply goes on if the user leaves the app, and Android is less likely to close the app for its memory. *Free the memory* in the notification unloads the model; it loads again when the app is opened. The notification is only visible if the user allows it, but the service runs either way.
 
 ### Reasoning
 
@@ -251,7 +252,7 @@ Earlier, on the first step alone, with thinking off and no tools:
 | Nemotron 3.5 Bolt E4B | 68 of 76 | 19 of 23, 7 wrong |
 | Nemotron-4-Mini-Hindi-4B, for which there is no LiteRT-LM file | 18 of 76 | 2 of 23, 4 wrong |
 
-The model stays in memory while you use other apps, so the app is usually ready when you come back. If Android needs the memory, it closes the app, and the model then loads again when you open it. The app also loads it again after about 40 conversations, because the runtime does not give back all of their memory. The time taken by the last reply is in the chat screen's menu, and runtime statistics are in logcat under `GemmaEngine`.
+The model stays in memory while you use other apps, so the app is usually ready when you come back. A silent notification makes that more likely, and its button *Free the memory* gives the memory back. If Android needs the memory badly, it still closes the app, and the model then loads again when you open it. The app also loads it again after about 40 conversations, because the runtime does not give back all of their memory. The time taken by the last reply is in the chat screen's menu, and runtime statistics are in logcat under `GemmaEngine`.
 
 ## Privacy
 

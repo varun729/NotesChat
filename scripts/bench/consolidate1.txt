@@ -1,0 +1,35 @@
+a|Dentist|Appointment on 29 December at 4 pm with Dr Rao;Carry the old X-rays
+a|Dentist visit|Ask Dr Rao about teeth whitening;Appointment on 29 December at 4 pm with Dr Rao
+a|daant ka doctor|Dr Rao ki fees 800 hai;clinic Indiranagar mein hai
+b|Shopping list|milk;eggs;bread
+b|Bazaar|atta;pyaaz;doodh
+b|Things to buy|new bedsheets;eggs;AA batteries
+c|Mysore trip|Train at 6:15 am on 2 January;Hotel booking HX-2291
+c|Mysore plan|Visit the palace and Chamundi hills;Try Mylari dosa
+d|Kasauli trip|Pack sweaters;Drive from Chandigarh takes two hours
+d|Kasauli packing|sweaters;gloves;torch
+e|Goa ideas|Stay in south Goa;Rent a scooter
+f|Car service|Booked for 12 January at Hebbal;Ask about the brake noise
+f|Car|Tyre pressure 33 psi;Insurance ends on 15 January;Service at Hebbal
+g|Kabir school|Maths test on 5 January;Needs new shoes
+g|Kabir ka school|Parent teacher meeting 8 January;fees 10 January tak
+h|Meher school|Dance programme on Friday;Library books due on 9 January
+i|Cache prefetch paper|Compare with stride prefetcher;Run gem5 on the graph workloads
+i|Prefetcher ideas|Use the graph structure to guide the cache prefetcher;gem5 results look promising
+j|LLM on CPU paper|AMX matrix units;Energy per token on server CPUs
+k|Home loan|Rate is 8.4 percent;Call the bank about part payment
+k|Bank loan call|Ask the bank for the part payment rule of the home loan
+l|Books to read|The Making of the Atomic Bomb;Sapiens
+l|Reading list|Thinking in Systems;Sapiens
+m|Movies to watch|Interstellar;Masaan
+n|Back exercises|Cat cow, 10 times;Bird dog, 10 times on each side
+n|Physio exercises|Glute bridge;Cat cow;Walk 20 minutes
+o|Paneer butter masala|Fry the onions, add tomato puree;Finish with cream
+p|Dal tadka|Boil the dal with turmeric;Temper with garlic
+q|Wifi passwords|Guest wifi mango-4471
+r|Gym|Membership ends in March;Locker 218
+s|Kitchen renovation|Carpenter 1200 a day;Tiles from Whitefield
+s|Kitchen work|Tiles chosen, off white;Plumber needed for the new sink
+t|Balcony garden|Water the money plant twice a week
+u|Review for ISCA|Two reviews due on 10 January
+v|Birthday gifts|Watch for Anil;Book for Meera
