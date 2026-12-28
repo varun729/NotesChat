@@ -21,7 +21,7 @@ for i,(k,f,t) in enumerate(T):
     m=cv2.warpPerspective(np.full((560,560),255,np.uint8),M,(W,H)); nn=cv2.warpPerspective(n,M,(W,H),flags=cv2.INTER_CUBIC)
     bg=np.where(m[...,None]>0,nn,bg).astype(np.float32); bg*=np.linspace(.7,1.08,W)[None,:,None]
     im=cv2.GaussianBlur(bg,(0,0),1.1); im+=cv2.resize(np.random.normal(0,4,(H,W)).astype(np.float32),(W,H))[...,None]
-    cv2.imwrite(f'img/{k}.jpg',np.clip(im,0,255).astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,72]); exp[k]=t
+    cv2.imwrite(f'img/{k}.jpg',np.clip(im,0,255).astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,72]); exp[k]=t; c=im[max(0,int(y)-70):int(y+w)+70,max(0,int(x)-70):int(x+w)+70]; cv2.imwrite(f'imgc/{k}.jpg',np.clip(c,0,255).astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,85])
 json.dump(exp,open('img/exp.json','w'),ensure_ascii=False)
 open('img/exp.txt','w').write('\n'.join(k+'|'+t.replace('\n','/') for k,t in exp.items()))
 S=[cv2.resize(cv2.imread(f'img/{k[0]}.jpg'),(300,400)) for k in T]; cv2.imwrite('sheet.jpg',np.vstack([np.hstack(S[:7]),np.hstack(S[7:])]))
