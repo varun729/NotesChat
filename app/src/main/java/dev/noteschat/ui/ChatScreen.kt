@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -81,6 +82,7 @@ import dev.noteschat.core.WithInstructions
 import dev.noteschat.data.ChatMessage
 import dev.noteschat.data.PhoneCalendar
 import dev.noteschat.llm.LocalModel
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -156,7 +158,7 @@ fun ChatScreen(
                                 menu = false
                                 controller.consolidate()
                             },
-                            enabled = model is ModelState.Ready && vaultOpen && !busy,
+                            enabled = model !is ModelState.Failed && model !is ModelState.Missing && model !is ModelState.Downloading && vaultOpen && !busy,
                         )
                         DropdownMenuItem(
                             text = { Text("Obsidian vault") },
@@ -215,13 +217,13 @@ fun ChatScreen(
                 is ModelState.Missing, is ModelState.Downloading ->
                     Setup(state, controller, Modifier.weight(1f).fillMaxWidth())
                 else -> {
-                    Messages(messages, busy, controller, onOpenNote, Modifier.weight(1f).fillMaxWidth())
+                    Messages(messages, busy, controller, onOpenNote, Modifier.weight(1f).fillMaxWidth(), loading = state !is ModelState.Ready)
                     ModelLine(state, onRetry = controller::onForeground)
                     notice?.let { NoticeLine(it, controller::dismissModelNotice) }
                     LeftNotesLine(controller, busy)
                     if (state is ModelState.Ready) MeaningLine(controller)
                     if (state is ModelState.Ready) CalendarLine(controller)
-                    Composer(state is ModelState.Ready, busy, controller)
+                    Composer(ready = state !is ModelState.Failed, loading = state !is ModelState.Ready, busy, controller)
                 }
             }
         }
@@ -286,9 +288,19 @@ private fun Setup(state: ModelState, controller: ChatController, modifier: Modif
 internal fun ModelLine(state: ModelState, onRetry: () -> Unit) {
     when (state) {
         is ModelState.Loading, ModelState.Checking -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            // It moves once a second, because drawing takes time from the model.
+            val usual = (state as? ModelState.Loading)?.takeIf { !it.first }?.usual ?: 0
+            var seconds by remember(state) { mutableIntStateOf(0) }
+            LaunchedEffect(state) {
+                while (usual > 0 && seconds < usual) {
+                    delay(1000)
+                    seconds++
+                }
+            }
+            if (usual > 0) LinearProgressIndicator(progress = { minOf(seconds.toFloat() / usual, 0.95f) }, modifier = Modifier.fillMaxWidth())
             Text(
-                if (state is ModelState.Loading && state.first) "Preparing the model for this phone. Later loads are shorter." else "Loading the model into memory",
+                (if (state is ModelState.Loading && state.first) "Preparing the model for this phone. Later loads are shorter." else if (usual > 0) "Loading the model, usually about $usual seconds." else "Loading the model.") +
+                    " You can already write or speak.",
                 Modifier.padding(top = 6.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -366,6 +378,7 @@ internal fun Messages(
     controller: ChatController,
     onOpenNote: (Long) -> Unit,
     modifier: Modifier,
+    loading: Boolean = false,
 ) {
     if (messages.isEmpty()) {
         Column(modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
@@ -384,6 +397,8 @@ internal fun Messages(
     val kind by controller.kind.collectAsState()
     val list = rememberLazyListState()
     val last = messages.last()
+    // The one being answered. A question about the calendar can come after it while it waits for the model.
+    val open = messages.lastOrNull { !it.fromUser && it.text.isEmpty() && it.cards.isEmpty() } ?: last
     // The list is reversed, so index 0 is the newest message and stays in view as it grows.
     LaunchedEffect(last.id) { list.animateScrollToItem(0) }
     LazyColumn(
@@ -399,7 +414,7 @@ internal fun Messages(
                 if (message.newTask && message.id != messages.first().id) TaskLine()
                 UserMessage(message.text)
             }
-            else Reply(message, waiting = if (busy && message.id == last.id) kind?.status ?: "Thinking…" else null, controller, onOpenNote)
+            else Reply(message, waiting = if (busy && message.id == open.id) { if (loading) "Loading the model…" else kind?.status ?: "Thinking…" } else null, controller, onOpenNote)
         }
     }
 }

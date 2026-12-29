@@ -52,8 +52,8 @@ class ModelService : Service() {
         return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(
                 when {
-                    state.working -> "Working on your message"
                     state.loading -> "Loading the model"
+                    state.working -> "Working on your message"
                     else -> "Ready for your next note"
                 },
             )

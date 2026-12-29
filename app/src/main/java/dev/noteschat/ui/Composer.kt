@@ -23,7 +23,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -55,7 +54,7 @@ import dev.noteschat.llm.Player
 import java.io.File
 
 @Composable
-internal fun Composer(ready: Boolean, busy: Boolean, controller: ChatController) {
+internal fun Composer(ready: Boolean, loading: Boolean, busy: Boolean, controller: ChatController) {
     val context = LocalContext.current
     val voice by controller.voice.collectAsState()
     val transcript by controller.transcript.collectAsState()
@@ -84,6 +83,7 @@ internal fun Composer(ready: Boolean, busy: Boolean, controller: ChatController)
         text = draft,
         onText = controller::write,
         ready = ready,
+        loading = loading,
         busy = busy,
         voice = voice,
         transcript = transcript,
@@ -139,6 +139,7 @@ internal fun InputBar(
     onTakePhoto: () -> Unit = {},
     onChoosePhoto: () -> Unit = {},
     onReadPhoto: () -> Unit = {},
+    loading: Boolean = false,
 ) {
     val isPhoto = recording != null && Recordings.isPhoto(recording.name)
     var choose by remember { mutableStateOf(false) }
@@ -207,10 +208,8 @@ internal fun InputBar(
                 }
             }
             VoiceState.Writing, VoiceState.Reading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(if (voice == VoiceState.Reading) "Reading the photo" else "Writing down what you said")
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
+                val step = if (voice == VoiceState.Reading) "Reading the photo\u2026" else "Writing down what you said\u2026"
+                Text(if (loading) "Loading the model\u2026 Next: ${step.replaceFirstChar(Char::lowercase)}" else step, Modifier.weight(1f).padding(start = 12.dp))
                 TextButton(onClick = onSpeechCancel) { Text("Cancel") }
             }
             VoiceState.Idle -> Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

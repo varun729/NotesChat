@@ -14,8 +14,8 @@ android {
         applicationId = "dev.noteschat"
         minSdk = 34
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.22"
+        versionCode = 25
+        versionName = "0.23"
         ndk { abiFilters += "arm64-v8a" }
     }
 

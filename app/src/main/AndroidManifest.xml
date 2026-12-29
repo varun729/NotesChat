@@ -40,8 +40,10 @@
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
 
+        <!-- Drawn by the CPU. The model keeps the GPU so busy that the screen would stand still for seconds while it loads. -->
         <activity
             android:name=".MainActivity"
+            android:hardwareAccelerated="false"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">

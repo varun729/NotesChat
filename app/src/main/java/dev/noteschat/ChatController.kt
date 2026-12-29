@@ -69,6 +69,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -80,11 +81,21 @@ sealed interface ModelState {
     data class Missing(val error: String? = null) : ModelState
     data class Downloading(val bytes: Long, val note: String?) : ModelState
 
-    /** [first] is the first load on this phone, which prepares the model for its GPU and takes longer. */
-    data class Loading(val first: Boolean) : ModelState
+    /** [first] is the first load on this phone, which prepares the model for its GPU and takes longer. [usual] is how many seconds the last one took. */
+    data class Loading(val first: Boolean, val usual: Int = 0) : ModelState
     data object Ready : ModelState
     data class Failed(val error: String) : ModelState
 }
+
+/** Waits until the model is in memory. False if the user has [stopped] the wait or the model can't be loaded. */
+internal suspend fun waitForModel(model: StateFlow<ModelState>, stopped: StateFlow<Boolean>): Boolean =
+    combine(model, stopped) { now, stop ->
+        when {
+            stop || now is ModelState.Failed || now is ModelState.Missing -> false
+            now is ModelState.Ready -> true
+            else -> null
+        }
+    }.filterNotNull().first()
 
 sealed interface VoiceState {
     data object Idle : VoiceState
@@ -191,7 +202,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
     private val _notes = MutableStateFlow<List<Note>>(emptyList())
     val notes: StateFlow<List<Note>> = _notes.asStateFlow()
-    @Volatile private var stopRequested = false
+    private val stopping = MutableStateFlow(false)
+    private var stopRequested by stopping::value
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
     private val _meaningState = MutableStateFlow<ModelState>(ModelState.Checking)
@@ -208,7 +220,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     val speed: StateFlow<String?> = _speed.asStateFlow()
 
     private val recorder = Recorder(context)
-    @Volatile private var discardSpeech = false
+    private val discarding = MutableStateFlow(false)
+    private var discardSpeech by discarding::value
     private val _voice = MutableStateFlow<VoiceState>(VoiceState.Idle)
     val voice: StateFlow<VoiceState> = _voice.asStateFlow()
     private val _transcript = MutableStateFlow<String?>(null)
@@ -341,10 +354,26 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         loadMissing()
     }
 
-    /** Nothing is loaded in the background, where the user would not see what the memory is used for. */
+    /** Nothing is loaded in the background, where the user would not see what the memory is used for, unless a message waits for it. */
+    private val mayLoad get() = foreground || _busy.value
+
+    /**
+     * Does [work] as soon as the model is in memory, so that the user never has to wait before writing or speaking.
+     * If it can't be loaded, or the user stops the wait, [otherwise] is done.
+     */
+    private suspend fun <T> withModel(stopped: StateFlow<Boolean>, otherwise: suspend () -> T, work: suspend (GemmaEngine) -> T): T {
+        if (engine == null) Log.i(TAG, "Waiting for the model")
+        if (_model.value is ModelState.Checking) loadMissing()
+        while (waitForModel(_model, stopped)) {
+            engineLock.withLock { engine?.let { return work(it) } }
+            delay(50) // It was just taken out of memory to be loaded anew.
+        }
+        return otherwise()
+    }
+
     @Synchronized
     private fun loadMissing() {
-        if (!foreground) return
+        if (!mayLoad) return
         if (engine == null && modelJob?.isActive != true) modelJob = scope.launch { prepareModel() }
         if (meaning == null && meaningJob?.isActive != true) meaningJob = scope.launch { prepareMeaning() }
     }
@@ -466,7 +495,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             delay(1000)
         }
         synchronized(this) {
-            if (!foreground) { // The download has finished in the background. It is loaded when the user comes back.
+            if (!mayLoad) { // The download has finished in the background. It is loaded when the user comes back.
                 modelJob = null
                 _model.value = ModelState.Checking
                 return
@@ -476,13 +505,14 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             if (engine != null) return
             val key = "${_which.value} ${_precise.value}"
             val since = SystemClock.elapsedRealtime()
-            _model.value = ModelState.Loading(first = key !in settings.getStringSet(LOADED, emptySet()).orEmpty())
+            _model.value = ModelState.Loading(first = key !in settings.getStringSet(LOADED, emptySet()).orEmpty(), usual = settings.getInt(LOAD_SECONDS, 0))
             _model.value = try {
                 trying(foreground)
                 engine = loadModel()
                 trying(false)
-                Log.i(TAG, "Loaded ${_which.value}, calendar $usesCalendar, in ${(SystemClock.elapsedRealtime() - since) / 1000} s")
-                settings.edit().putStringSet(LOADED, settings.getStringSet(LOADED, emptySet()).orEmpty() + "${_which.value} ${_precise.value}").apply()
+                val seconds = ((SystemClock.elapsedRealtime() - since) / 1000).toInt()
+                Log.i(TAG, "Loaded ${_which.value}, calendar $usesCalendar, in $seconds s")
+                settings.edit().putInt(LOAD_SECONDS, seconds).putStringSet(LOADED, settings.getStringSet(LOADED, emptySet()).orEmpty() + "${_which.value} ${_precise.value}").apply()
                 ModelState.Ready
             } catch (e: Throwable) { // Includes a missing native library.
                 Log.e(TAG, "Model did not load", e)
@@ -715,7 +745,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             _voiceProblem.value = "${_which.value.title} can't hear. Speech needs ${LocalModel.GEMMA.title}, which is not on this phone. Choose it under Model in the menu to download it."
             return
         }
-        if (engine == null || !_busy.compareAndSet(false, true)) return
+        if (_model.value is ModelState.Failed || !_busy.compareAndSet(false, true)) return
         discardSpeech = false
         ModelService.tell(context) { it.copy(working = true) }
         player.stop()
@@ -731,15 +761,23 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 )
                 if (discardSpeech) return@launch
                 // Kept before the words are recognised, so that it is safe whatever happens next.
-                val kept = mayKeep && _keepRecording.value && sound.size <= (Recordings.MAX_SECONDS + 1) * Speech.RATE
-                if (kept) {
+                val mayStore = mayKeep && sound.size <= (Recordings.MAX_SECONDS + 1) * Speech.RATE
+                fun store() {
                     unsentFolder.mkdirs()
                     val file = File(unsentFolder, Recordings.fileName(LocalDateTime.now()))
                     file.writeBytes(Speech.wav(sound, sound.indices))
                     _recording.value = file
                 }
+                val kept = mayStore && _keepRecording.value
+                if (kept) store()
                 _voice.value = VoiceState.Writing
-                val text = if (Speech.isSilent(sound)) "" else engineLock.withLock { byGemma { it.transcribe(sound, knownNames()) } }
+                val text = if (Speech.isSilent(sound)) "" else withModel(discarding, otherwise = {
+                    if (!discardSpeech) {
+                        if (mayStore && !kept) store() // Or what was said would be lost.
+                        throw IllegalStateException("the model is not loaded" + if (mayStore) ". The recording stays here" else "")
+                    }
+                    ""
+                }) { byGemma { it.transcribe(sound, knownNames()) } }
                 if (discardSpeech) return@launch // A recording already stored stays, until the user removes it.
                 if (text.isEmpty()) _voiceProblem.value =
                     if (kept) "No speech was heard, but you can still save the recording." else "No speech was heard. Try again closer to the phone."
@@ -887,12 +925,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             _voiceProblem.value = "${_which.value.title} can't read photos. That needs ${LocalModel.GEMMA.title}, which is not on this phone. You can still write the text yourself."
             return
         }
-        // While the camera was open, Android may have freed the memory of the model.
         _voiceProblem.value = null
-        if (_model.first { it is ModelState.Ready || it is ModelState.Failed || it is ModelState.Missing } !is ModelState.Ready) {
-            _voiceProblem.value = "The model isn't loaded, so the photo was not read. It stays here."
-            return
-        }
         while (!_busy.compareAndSet(false, true)) _busy.first { !it }
         discardSpeech = false
         ModelService.tell(context) { it.copy(working = true) }
@@ -900,7 +933,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         try {
             if (_recording.value != photo) return
             val jpeg = photo.readBytes()
-            val text = engineLock.withLock {
+            // While the camera was open, Android may have freed the memory of the model.
+            val text = withModel(discarding, otherwise = { null }) {
                 settings.edit().putBoolean(TRYING_PHOTO, true).putBoolean(TRYING_PRECISE, foreground && _which.value == LocalModel.GEMMA && _precise.value).commit()
                 try {
                     byGemma { it.read(jpeg) }
@@ -919,7 +953,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 }
             }
             if (discardSpeech || _recording.value != photo) return
-            if (text.isEmpty()) _voiceProblem.value = "No text was found in the photo. You can write something about it, or save only the photo."
+            if (text == null) _voiceProblem.value = "The model isn't loaded, so the photo was not read. It stays here."
+            else if (text.isEmpty()) _voiceProblem.value = "No text was found in the photo. You can write something about it, or save only the photo."
             else _transcript.value = text
         } catch (_: CancellationException) {
             // The user cancelled. The photo stays.
@@ -1091,17 +1126,22 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     /** Looks for notes that belong together. The result is a plan to confirm, and nothing is changed. */
     fun consolidate() = send("Consolidate all my notes", null)
 
-    private suspend fun planConsolidation() = engineLock.withLock {
-        val reply = db.insertMessage(false, READING)
+    private suspend fun planConsolidation() {
+        val reply = db.insertMessage(false, "")
         add(reply)
         fun say(text: String, save: Boolean = true) = edit(reply.id, save) { it.copy(text = text) }
-        val gemma = engine
+        withModel(stopping, otherwise = { say(if (stopRequested) "Stopped. Nothing was changed." else NOT_LOADED) }) { plan(it, reply) }
+    }
+
+    private suspend fun plan(gemma: GemmaEngine, reply: ChatMessage) {
+        fun say(text: String, save: Boolean = true) = edit(reply.id, save) { it.copy(text = text) }
+        say(READING)
+        if (_meaningState.value is ModelState.Checking) meaningJob?.join() // It is loaded at the same time.
         val similar = meaning
-        if (gemma == null) return@withLock say("The model isn't loaded yet. Please try again in a moment.")
         if (similar == null) {
-            return@withLock say("This needs the small model that compares notes by meaning. Tap \"Spot similar notes\" in the menu to download it, then ask again. Nothing was changed.")
+            return say("This needs the small model that compares notes by meaning. Tap \"Spot similar notes\" in the menu to download it, then ask again. Nothing was changed.")
         }
-        if (stopRequested) return@withLock say("Stopped. Nothing was changed.")
+        if (stopRequested) return say("Stopped. Nothing was changed.")
         val since = SystemClock.elapsedRealtime()
         fun seconds() = "${(SystemClock.elapsedRealtime() - since) / 1000.0} s"
         try {
@@ -1212,20 +1252,23 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         )
     }
 
-    private suspend fun answer(text: String, earlier: List<ChatMessage>, isNew: Boolean, recording: String?) = engineLock.withLock {
+    private suspend fun answer(text: String, earlier: List<ChatMessage>, isNew: Boolean, recording: String?) {
         val reply = db.insertMessage(false, "")
+        _kind.value = null
         add(reply)
-        val gemma = engine
-        if (gemma == null) {
-            edit(reply.id) { it.copy(text = "The model isn't loaded yet. Please try again in a moment.") }
-            return@withLock
+        withModel(stopping, otherwise = { edit(reply.id) { it.copy(text = if (stopRequested) "Stopped. Nothing was saved or changed." else NOT_LOADED) } }) {
+            answer(text, earlier, isNew, recording, it, reply)
         }
-        if (stopRequested) return@withLock edit(reply.id) { it.copy(text = "Stopped. Nothing was saved or changed.") }
+    }
+
+    private suspend fun answer(text: String, earlier: List<ChatMessage>, isNew: Boolean, recording: String?, gemma: GemmaEngine, reply: ChatMessage) {
+        if (stopRequested) return edit(reply.id) { it.copy(text = "Stopped. Nothing was saved or changed.") }
         // A finished task must not mix with a new one, so the model sees nothing of it.
         val task = if (isNew) emptyList() else contextOf(earlier)
         if (isNew) gemma.reset()
         val heard = synchronized(events) { events.toList().also { events.clear() } }.takeUnless { isNew }.orEmpty()
-        val pending = earlier.flatMap { it.cards }.filterIsInstance<Card.Proposal>()
+        // As they are now, because the user may have answered some while the model was loading.
+        val pending = _messages.value.filter { it.id < reply.id }.flatMap { it.cards }.filterIsInstance<Card.Proposal>()
             .filter { it.status == ProposalStatus.PENDING }.map { it.change }
         _calendar.value = calendarNow()
         val withCalendar = usesCalendar
@@ -1626,7 +1669,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         scope.launch {
             try {
                 historyLoaded.join()
-                engineLock.withLock { engine?.reset() }
+                if (engine != null) engineLock.withLock { engine?.reset() } // One that is still loading knows nothing yet.
                 synchronized(events) { events.clear() }
                 // Unanswered questions about recordings go away with the chat, so those recordings are kept.
                 _messages.value.flatMap { it.cards }.filterIsInstance<Card.Recording>().forEach { settle(it, delete = false) }
@@ -1687,6 +1730,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val KEEP = "keep_recording"
         const val DRAFT = "draft"
         const val LOADED = "loaded_models"
+        const val LOAD_SECONDS = "load_seconds"
+        const val NOT_LOADED = "The model could not be loaded, so nothing was done. Please send the message again when it is ready."
         const val UNFILED = "unfiled_recording"
         const val READING = "Reading your notes\u2026"
         const val ONLY_SOUND = "(voice recording)"

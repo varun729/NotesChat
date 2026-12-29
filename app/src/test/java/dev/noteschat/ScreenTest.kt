@@ -47,6 +47,7 @@ import dev.noteschat.ui.NoteScreen
 import dev.noteschat.ui.NotesChatUi
 import dev.noteschat.ui.RecordingAccess
 import java.io.File
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -83,6 +84,13 @@ class ScreenTest {
     private fun shot(name: String) {
         val file = File("build/shots/$name.png").apply { parentFile!!.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // The app draws its screen without the GPU, where for example a hardware bitmap is an error.
+        val view = (compose.onRoot().fetchSemanticsNode().root as androidx.compose.ui.platform.ViewRootForTest).view
+        compose.runOnIdle {
+            val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(picture))
+            File("build/shots/$name-cpu.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
     }
 
     private fun waitFor(text: String) =
@@ -707,12 +715,54 @@ class ScreenTest {
         waitFor("Written from speech. Check it")
     }
 
+    @Test fun `a message sent early says what it waits for`() {
+        val controller = ChatController(context)
+        val question = NotesDb(context).run { listOf(insertMessage(true, "milk"), insertMessage(false, "")) }
+        var loading by mutableStateOf(true)
+        compose.setContent { AppTheme { Messages(question, true, controller, {}, Modifier.fillMaxSize(), loading) } }
+        waitFor("Loading the model…")
+        loading = false
+        waitFor("Thinking…")
+    }
+
+    @Test fun `speech can be recorded before the model is loaded`() {
+        var spoken = 0
+        var voice by mutableStateOf<VoiceState>(VoiceState.Idle)
+        compose.setContent {
+            AppTheme { InputBar("", {}, true, voice != VoiceState.Idle, voice, null, null, {}, {}, {}, { spoken++ }, {}, {}, false, {}, null, Player(context), {}, loading = true) }
+        }
+        compose.onNodeWithContentDescription("Speak").performClick()
+        assertEquals(1, spoken)
+        voice = VoiceState.Writing
+        waitFor("Next: writing down what you said")
+    }
+
+    @Test fun `the wait for the model ends when it is loaded, has failed or is stopped`() = kotlinx.coroutines.runBlocking {
+        suspend fun ends(change: (kotlinx.coroutines.flow.MutableStateFlow<ModelState>, kotlinx.coroutines.flow.MutableStateFlow<Boolean>) -> Unit): Boolean {
+            val model = kotlinx.coroutines.flow.MutableStateFlow<ModelState>(ModelState.Checking)
+            val stopped = kotlinx.coroutines.flow.MutableStateFlow(false)
+            val result = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            val job = launch(kotlinx.coroutines.Dispatchers.Default) { result.complete(waitForModel(model, stopped)) }
+            kotlinx.coroutines.delay(30)
+            model.value = ModelState.Loading(first = false)
+            kotlinx.coroutines.delay(30)
+            assertEquals(false, result.isCompleted)
+            change(model, stopped)
+            return result.await().also { job.join() }
+        }
+        assertEquals(true, ends { model, _ -> model.value = ModelState.Ready })
+        assertEquals(false, ends { model, _ -> model.value = ModelState.Failed("x") })
+        assertEquals(false, ends { _, stopped -> stopped.value = true })
+    }
+
     @Test fun `only the first load is called a preparation`() {
         var state by mutableStateOf<ModelState>(ModelState.Loading(first = true))
         compose.setContent { AppTheme { dev.noteschat.ui.ModelLine(state) {} } }
         waitFor("Preparing the model for this phone")
         state = ModelState.Loading(first = false)
-        waitFor("Loading the model into memory")
+        waitFor("Loading the model. You can already write or speak.")
+        state = ModelState.Loading(first = false, usual = 40)
+        waitFor("usually about 40 seconds")
     }
 
     @Test fun `the text in the input box stays until the message is stored`() {

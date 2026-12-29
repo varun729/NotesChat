@@ -83,7 +83,7 @@ fun NotesChatUi(controller: ChatController) {
                 showInstructions -> InstructionsScreen(
                     saved = instructions,
                     onAdd = controller::addInstruction,
-                    canReorganise = model is ModelState.Ready && !busy,
+                    canReorganise = (model is ModelState.Ready || model is ModelState.Loading) && !busy,
                     onReorganise = {
                         showInstructions = false
                         controller.reorganiseInstructions()

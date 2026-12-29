@@ -27,7 +27,8 @@ class Recorder(context: Context) {
         val smallest = AudioRecord.getMinBufferSize(Speech.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val recorder = AudioRecord(
             MediaRecorder.AudioSource.VOICE_RECOGNITION, Speech.RATE,
-            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(smallest, Speech.RATE),
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(smallest, 4 * 2 * Speech.RATE), // Four seconds, so that nothing is lost while the phone is busy loading the model.
         )
         try {
             check(recorder.state == AudioRecord.STATE_INITIALIZED) { "The microphone is not available" }
