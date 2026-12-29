@@ -757,6 +757,19 @@ class ScreenTest {
         assertEquals(false, ends { _, stopped -> stopped.value = true })
     }
 
+    @Test fun `the menu opens`() {
+        val controller = ChatController(context)
+        controller.pretend(ModelState.Loading(first = false))
+        compose.setContent { NotesChatUi(controller) }
+        compose.onNodeWithContentDescription("More").performClick()
+        waitFor("Consolidate notes")
+        compose.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().forEach { node ->
+            val view = (node.root as androidx.compose.ui.platform.ViewRootForTest).view
+            println("ROOT ${node.size} hardware ${view.isHardwareAccelerated} ${view.rootView.javaClass}")
+            compose.runOnIdle { view.rootView.draw(android.graphics.Canvas(Bitmap.createBitmap(maxOf(1, view.width), maxOf(1, view.height), Bitmap.Config.ARGB_8888))) }
+        }
+    }
+
     @Test fun `only the first load is called a preparation`() {
         var state by mutableStateOf<ModelState>(ModelState.Loading(first = true))
         compose.setContent { AppTheme { dev.noteschat.ui.ModelLine(state) {} } }
