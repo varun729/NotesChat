@@ -84,13 +84,6 @@ class ScreenTest {
     private fun shot(name: String) {
         val file = File("build/shots/$name.png").apply { parentFile!!.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
-        // The app draws its screen without the GPU, where for example a hardware bitmap is an error.
-        val view = (compose.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().maxBy { it.size.width }.root as androidx.compose.ui.platform.ViewRootForTest).view
-        compose.runOnIdle {
-            val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            view.draw(android.graphics.Canvas(picture))
-            File("build/shots/$name-cpu.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
     }
 
     private fun waitFor(text: String) =
@@ -763,11 +756,6 @@ class ScreenTest {
         compose.setContent { NotesChatUi(controller) }
         compose.onNodeWithContentDescription("More").performClick()
         waitFor("Consolidate notes")
-        compose.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().forEach { node ->
-            val view = (node.root as androidx.compose.ui.platform.ViewRootForTest).view
-            println("ROOT ${node.size} hardware ${view.isHardwareAccelerated} ${view.rootView.javaClass}")
-            compose.runOnIdle { view.rootView.draw(android.graphics.Canvas(Bitmap.createBitmap(maxOf(1, view.width), maxOf(1, view.height), Bitmap.Config.ARGB_8888))) }
-        }
     }
 
     @Test fun `only the first load is called a preparation`() {

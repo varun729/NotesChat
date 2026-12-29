@@ -63,7 +63,6 @@ private fun picture(photo: File, longest: Int) = produceState<ImageBitmap?>(null
     value = withContext(Dispatchers.IO) {
         try {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(photo.readBytes()))) { decoder, info, _ ->
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // The screen is drawn without the GPU.
                 val scale = longest.toFloat() / maxOf(info.size.width, info.size.height)
                 if (scale < 1) decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
             }.asImageBitmap()
