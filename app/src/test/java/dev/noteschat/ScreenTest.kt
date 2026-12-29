@@ -708,7 +708,7 @@ class ScreenTest {
         // First only the crop: the right edge goes to the middle.
         waitFor("Drag the corners")
         compose.onAllNodesWithContentDescription("Red").assertCountEquals(0)
-        drag(finger, 1f, 0.5f, 0.5f, 0.5f)
+        drag(finger, 0.98f, 0.5f, 0.5f, 0.5f)
         assertEquals(0, drawn().size)
         compose.onNodeWithText("Next").performClick()
         // Then only the drawing.
