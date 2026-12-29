@@ -39,7 +39,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
@@ -55,7 +57,7 @@ import dev.noteschat.core.CropBox
 import dev.noteschat.core.PenStroke
 import kotlinx.coroutines.CancellationException
 
-/** Lets the user choose the part of a photo to read and keep, and draw on it. Fingers move the box, and only the S Pen draws. */
+/** Two steps: the user chooses the part of a photo to read and keep, and can then draw on that part with the S Pen. */
 @Composable
 internal fun CropScreen(
     photo: Bitmap,
@@ -68,11 +70,12 @@ internal fun CropScreen(
     onCancel: () -> Unit,
 ) {
     var box by remember(photo) { mutableStateOf(CropBox()) }
+    var drawing by remember(photo) { mutableStateOf(false) }
     var color by rememberSaveable { mutableStateOf(PenStroke.Color.RED) }
     var askDiscard by remember { mutableStateOf(false) }
     // A photo from the gallery is still there afterwards, but one just taken is not.
     val leave = { if (fromCamera || drawn.isNotEmpty()) askDiscard = true else onCancel() }
-    BackHandler(onBack = leave)
+    BackHandler { if (drawing) drawing = false else leave() }
     if (askDiscard) AlertDialog(
         onDismissRequest = { askDiscard = false },
         title = { Text(if (fromCamera) "Discard this photo?" else "Discard your drawing?") },
@@ -82,18 +85,26 @@ internal fun CropScreen(
     )
     Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
         Column(Modifier.safeDrawingPadding().fillMaxSize()) {
-            Text("Drag the corners to the text that you want. Draw with the S Pen.", Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.bodyLarge)
-            Box(Modifier.weight(1f).fillMaxWidth()) { Photo(photo, box, { box = it }, drawn, color, onDraw) }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("S Pen", Modifier.padding(horizontal = 12.dp))
+            Text(
+                if (drawing) "Draw with the S Pen, if you like" else "Drag the corners to the text that you want",
+                Modifier.fillMaxWidth().padding(16.dp),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) { if (drawing) Drawing(photo, box, drawn, color, onDraw) else Crop(photo, box, drawn) { box = it } }
+            if (drawing) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 for (one in PenStroke.Color.entries) PenColor(one, one == color) { color = one }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onUndo, enabled = drawn.isNotEmpty(), colors = ButtonDefaults.textButtonColors(contentColor = Color.White, disabledContentColor = Color.Gray)) { Text("Undo") }
             }
             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = leave) { Text("Cancel", color = Color.White) }
-                TextButton(onClick = onTurn) { Text("Turn", color = Color.White) }
-                Button(onClick = { onUse(box) }) { Text("Read text") }
+                if (drawing) {
+                    TextButton(onClick = { drawing = false }) { Text("Back", color = Color.White) }
+                    Button(onClick = { onUse(box) }) { Text("Read text") }
+                } else {
+                    TextButton(onClick = leave) { Text("Cancel", color = Color.White) }
+                    TextButton(onClick = onTurn) { Text("Turn", color = Color.White) }
+                    Button(onClick = { drawing = true }) { Text("Next") }
+                }
             }
         }
     }
@@ -112,10 +123,9 @@ private fun PenColor(color: PenStroke.Color, chosen: Boolean, onChoose: () -> Un
     }
 }
 
-/** Calls back with each line that the S Pen draws. Fingers, and a hand that rests on the screen, are left to others. */
+/** Calls back with each line that the S Pen draws. Fingers, and a hand that rests on the screen, do nothing. */
 private suspend fun PointerInputScope.detectPen(onMove: (List<Offset>) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit) = awaitPointerEventScope {
     while (true) {
-        // Before the others see it, so that the pen does not move the box as well.
         val down = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.type == PointerType.Stylus && it.changedToDown() } ?: continue
         down.consume()
         onMove(listOf(down.position))
@@ -134,53 +144,33 @@ private suspend fun PointerInputScope.detectPen(onMove: (List<Offset>) -> Unit, 
     }
 }
 
+private val AREA = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp)
+
+/** The whole photo, with the box that fingers move. */
 @Composable
-private fun Photo(photo: Bitmap, box: CropBox, onBox: (CropBox) -> Unit, drawn: List<PenStroke>, color: PenStroke.Color, onDraw: (PenStroke) -> Unit) {
+private fun Crop(photo: Bitmap, box: CropBox, drawn: List<PenStroke>, onBox: (CropBox) -> Unit) {
     val image = remember(photo) { photo.asImageBitmap() }
     val now by rememberUpdatedState(box)
-    val pen by rememberUpdatedState(color)
-    val draw by rememberUpdatedState(onDraw)
-    var line by remember(photo) { mutableStateOf(emptyList<PenStroke.Point>()) }
     Canvas(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp).semantics { contentDescription = "Photo to crop" }.pointerInput(photo) {
-            detectPen(
-                onMove = { points ->
-                    val frame = frame(photo, size.width.toFloat(), size.height.toFloat())
-                    line = line + points.map { PenStroke.point((it.x - frame.left) / frame.width, (it.y - frame.top) / frame.height) }
-                },
-                onEnd = {
-                    if (line.isNotEmpty()) draw(PenStroke(pen, line))
-                    line = emptyList()
-                },
-                onCancel = { line = emptyList() },
-            )
-        }.pointerInput(photo) {
+        AREA.semantics { contentDescription = "Photo to crop" }.pointerInput(photo) {
             var hold: CropBox.Hold? = null
             detectDragGestures(
                 onDragStart = { at ->
-                    val frame = frame(photo, size.width.toFloat(), size.height.toFloat())
+                    val frame = frame(photo.width, photo.height, size.width.toFloat(), size.height.toFloat())
                     val reach = 36.dp.toPx()
                     hold = now.hold((at.x - frame.left) / frame.width, (at.y - frame.top) / frame.height, reach / frame.width, reach / frame.height)
                 },
             ) { change, by ->
                 change.consume()
-                val frame = frame(photo, size.width.toFloat(), size.height.toFloat())
+                val frame = frame(photo.width, photo.height, size.width.toFloat(), size.height.toFloat())
                 hold?.let { onBox(now.drag(it, by.x / frame.width, by.y / frame.height)) }
             }
         },
     ) {
-        val frame = frame(photo, size.width, size.height)
+        val frame = frame(photo.width, photo.height, size.width, size.height)
         drawImage(image, dstOffset = IntOffset(frame.left.toInt(), frame.top.toInt()), dstSize = IntSize(frame.width.toInt(), frame.height.toInt()))
-        for (stroke in drawn + PenStroke(color, line)) {
-            val path = Path()
-            stroke.points.forEachIndexed { i, p ->
-                val x = frame.left + p.x * frame.width
-                val y = frame.top + p.y * frame.height
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            drawPath(path, Color(stroke.color.argb), style = Stroke(PenStroke.WIDTH * maxOf(frame.width, frame.height), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        }
         val part = Rect(frame.left + box.left * frame.width, frame.top + box.top * frame.height, frame.left + box.right * frame.width, frame.top + box.bottom * frame.height)
+        clipRect(part.left, part.top, part.right, part.bottom) { drawn.forEach { draw(it.within(box), part) } }
         val dim = Color.Black.copy(alpha = 0.6f)
         drawRect(dim, Offset(frame.left, frame.top), Size(frame.width, part.top - frame.top))
         drawRect(dim, Offset(frame.left, part.bottom), Size(frame.width, frame.bottom - part.bottom))
@@ -191,9 +181,51 @@ private fun Photo(photo: Bitmap, box: CropBox, onBox: (CropBox) -> Unit, drawn: 
     }
 }
 
-/** Where the whole photo is drawn. */
-private fun frame(photo: Bitmap, width: Float, height: Float): Rect {
-    val scale = minOf(width / photo.width, height / photo.height)
-    val size = Size(photo.width * scale, photo.height * scale)
+/** Only the chosen part, as large as it fits, for the S Pen. */
+@Composable
+private fun Drawing(photo: Bitmap, box: CropBox, drawn: List<PenStroke>, color: PenStroke.Color, onDraw: (PenStroke) -> Unit) {
+    val image = remember(photo) { photo.asImageBitmap() }
+    val (x, y, w, h) = remember(photo, box) { box.pixels(photo.width, photo.height) }
+    val pen by rememberUpdatedState(color)
+    val send by rememberUpdatedState(onDraw)
+    var line by remember(photo) { mutableStateOf(emptyList<PenStroke.Point>()) }
+    Canvas(
+        AREA.semantics { contentDescription = "Photo to draw on" }.pointerInput(photo, box) {
+            detectPen(
+                onMove = { points ->
+                    val frame = frame(w, h, size.width.toFloat(), size.height.toFloat())
+                    line = line + points.map { PenStroke.point((it.x - frame.left) / frame.width, (it.y - frame.top) / frame.height) }
+                },
+                onEnd = {
+                    if (line.isNotEmpty()) send(PenStroke(pen, line).outOf(box))
+                    line = emptyList()
+                },
+                onCancel = { line = emptyList() },
+            )
+        },
+    ) {
+        val frame = frame(w, h, size.width, size.height)
+        drawImage(image, IntOffset(x, y), IntSize(w, h), IntOffset(frame.left.toInt(), frame.top.toInt()), IntSize(frame.width.toInt(), frame.height.toInt()))
+        clipRect(frame.left, frame.top, frame.right, frame.bottom) { (drawn.map { it.within(box) } + PenStroke(color, line)).forEach { draw(it, frame) } }
+    }
+}
+
+/** Draws a line whose points are fractions of this [part] of the screen. */
+private fun DrawScope.draw(stroke: PenStroke, part: Rect) {
+    val path = Path()
+    stroke.points.forEachIndexed { i, p ->
+        val x = part.left + p.x * part.width
+        val y = part.top + p.y * part.height
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    // A mere tap is a dot.
+    stroke.points.singleOrNull()?.let { path.lineTo(part.left + it.x * part.width + 0.1f, part.top + it.y * part.height) }
+    drawPath(path, Color(stroke.color.argb), style = Stroke(PenStroke.WIDTH * maxOf(part.width, part.height), cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+/** Where a picture of this size is drawn. */
+private fun frame(pictureWidth: Int, pictureHeight: Int, width: Float, height: Float): Rect {
+    val scale = minOf(width / pictureWidth, height / pictureHeight)
+    val size = Size(pictureWidth * scale, pictureHeight * scale)
     return Rect(Offset((width - size.width) / 2, (height - size.height) / 2), size)
 }

@@ -181,7 +181,7 @@ Tap the camera in the input box to take a photo or choose one from the gallery, 
 - Hindi in Devanagari, Hindi in Latin letters and English all stay as they are written. Only Devanagari digits become ordinary ones, so that dates and phone numbers work.
 - The text is saved in the words that you sent. If the model wants to write it differently, the app saves your text instead, and lines that the model leaves out are added below.
 - What a photo says is only ever saved. It can't delete, change or set anything.
-- On the crop screen, the S Pen draws on the photo in red or white, and fingers only move the crop box. *Undo* takes back the last line. The drawing becomes part of the photo in the note, and Gemma reads the photo with it. A photo in the gallery stays as it was.
+- After the crop comes a second step, where the S Pen can draw on the chosen part in red or white. Fingers do not draw. *Back* returns to the crop and keeps the drawing, and *Undo* takes back the last line. The drawing becomes part of the photo in the note, and Gemma reads the photo with it. A photo in the gallery stays as it was.
 - The cropped photo, at most 2,000 pixels long and without the place where it was taken, goes in the folder `Images` of the vault, and the note gets a line such as `![[Photo 2026-12-28 225700.jpg]]`. As with recordings, a photo is deleted only after you confirm that deletion itself.
 - This model file sees a picture at about 700 by 930 pixels, so a close crop helps with small text.
 - Photos are read on the GPU. If that fails once, the CPU does it from then on.

@@ -89,6 +89,9 @@ class PhotosTest {
         val line = PenStroke(PenStroke.Color.RED, listOf(PenStroke.point(0.25f, 0f), PenStroke.point(-3f, 9f)))
         assertEquals(listOf(PenStroke.Point(0.25f, 0f), PenStroke.Point(0f, 1f)), line.points)
         assertEquals(listOf(PenStroke.Point(1f, 0.25f), PenStroke.Point(0f, 0f)), line.turned().points)
+        val box = CropBox(0.5f, 0.5f, 1f, 1f)
+        assertEquals(PenStroke.Point(0.75f, 0.5f), PenStroke(PenStroke.Color.RED, listOf(PenStroke.Point(0.5f, 0f))).outOf(box).points.single())
+        assertEquals(line, line.outOf(box).within(box))
         assertEquals(line, line.turned().turned().turned().turned())
     }
 

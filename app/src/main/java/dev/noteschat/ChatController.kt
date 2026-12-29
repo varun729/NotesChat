@@ -899,10 +899,10 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
 
     private fun redraw(change: (List<PenStroke>) -> List<PenStroke>) = _cropping.update { it?.run { Cropping(photo, fromCamera, change(drawn)) } }
 
-    /** A copy of the photo with the lines on it. */
-    private fun Cropping.withDrawing(): Bitmap {
-        if (drawn.isEmpty()) return photo
-        val copy = checkNotNull(photo.copy(Bitmap.Config.ARGB_8888, true)) { "Not enough memory" }
+    /** A copy of [part] with the lines on it. It is what [box] holds of the photo. */
+    private fun List<PenStroke>.drawnOn(part: Bitmap, box: CropBox): Bitmap {
+        if (isEmpty()) return part
+        val copy = checkNotNull(part.copy(Bitmap.Config.ARGB_8888, true)) { "Not enough memory" }
         val canvas = android.graphics.Canvas(copy)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
@@ -910,10 +910,11 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             strokeCap = android.graphics.Paint.Cap.ROUND
             strokeJoin = android.graphics.Paint.Join.ROUND
         }
-        for (stroke in drawn) {
+        for (stroke in map { it.within(box) }) {
             paint.color = stroke.color.argb
             val path = android.graphics.Path()
             stroke.points.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x * copy.width, p.y * copy.height) else path.lineTo(p.x * copy.width, p.y * copy.height) }
+            stroke.points.singleOrNull()?.let { path.lineTo(it.x * copy.width + 0.1f, it.y * copy.height) }
             canvas.drawPath(path, paint)
         }
         return copy
@@ -929,9 +930,9 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         _cropping.value = null
         scope.launch {
             try {
-                val photo = chosen.withDrawing()
+                val photo = chosen.photo
                 val (x, y, w, h) = box.pixels(photo.width, photo.height)
-                val part = Bitmap.createBitmap(photo, x, y, w, h)
+                val part = chosen.drawn.drawnOn(Bitmap.createBitmap(photo, x, y, w, h), box)
                 val scale = minOf(1f, KEEP_SIZE.toFloat() / maxOf(w, h))
                 val small = if (scale == 1f) part else Bitmap.createScaledBitmap(part, (w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1), true)
                 unsentFolder.mkdirs()

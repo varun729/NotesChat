@@ -675,19 +675,18 @@ class ScreenTest {
         shot("29-photo-saved")
     }
 
-    @Test fun `only the pen draws on a photo, and fingers only crop it`() {
+    @Test fun `a photo is first cropped with a finger and then drawn on with the pen`() {
         val picture = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFFEF7A.toInt()) }
         val file = File(context.cacheDir, "shared.png").apply { outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         val controller = ChatController(context)
         controller.pretend(ModelState.Failed("no model in a test"))
         compose.setContent { NotesChatUi(controller) }
         controller.openPhoto(android.net.Uri.fromFile(file))
-        waitFor("Draw with the S Pen")
-        val area = compose.onNodeWithContentDescription("Photo to crop").fetchSemanticsNode()
-        val view = (area.root as androidx.compose.ui.platform.ViewRootForTest).view
-        val bounds = area.boundsInRoot
         /** From and to as fractions of the area that shows the photo. */
         fun drag(tool: Int, fromX: Float, fromY: Float, toX: Float, toY: Float) {
+            val area = compose.onNode(androidx.compose.ui.test.hasContentDescription("Photo to", substring = true)).fetchSemanticsNode()
+            val view = (area.root as androidx.compose.ui.platform.ViewRootForTest).view
+            val bounds = area.boundsInRoot
             val start = android.os.SystemClock.uptimeMillis()
             for (i in 0..11) {
                 val action = when (i) { 0 -> android.view.MotionEvent.ACTION_DOWN; 11 -> android.view.MotionEvent.ACTION_UP; else -> android.view.MotionEvent.ACTION_MOVE }
@@ -703,30 +702,43 @@ class ScreenTest {
                 compose.waitForIdle()
             }
         }
+        val finger = android.view.MotionEvent.TOOL_TYPE_FINGER
+        val pen = android.view.MotionEvent.TOOL_TYPE_STYLUS
         val drawn = { controller.cropping.value!!.drawn }
-        drag(android.view.MotionEvent.TOOL_TYPE_FINGER, 0.3f, 0.5f, 0.7f, 0.5f)
+        // First only the crop: the right edge goes to the middle.
+        waitFor("Drag the corners")
+        compose.onAllNodesWithContentDescription("Red").assertCountEquals(0)
+        drag(finger, 1f, 0.5f, 0.5f, 0.5f)
         assertEquals(0, drawn().size)
-        drag(android.view.MotionEvent.TOOL_TYPE_STYLUS, 0.2f, 0.45f, 0.8f, 0.45f)
+        compose.onNodeWithText("Next").performClick()
+        // Then only the drawing.
+        waitFor("Draw with the S Pen")
+        drag(finger, 0.3f, 0.5f, 0.7f, 0.5f)
+        assertEquals(0, drawn().size)
+        drag(pen, 0.2f, 0.45f, 0.8f, 0.45f)
         assertEquals(PenStroke.Color.RED, drawn().single().color)
-        assertEquals(0.2f, drawn().single().points.first().x, 0.02f)
-        assertEquals(0.8f, drawn().single().points.last().x, 0.02f)
+        val end = drawn().single().points.last().x
+        assertTrue("$end", end in 0.3f..0.5f) // In the left half of the whole photo.
         compose.onNodeWithContentDescription("White").performClick()
-        drag(android.view.MotionEvent.TOOL_TYPE_STYLUS, 0.2f, 0.55f, 0.8f, 0.55f)
-        assertEquals(listOf(PenStroke.Color.RED, PenStroke.Color.WHITE), drawn().map { it.color })
-        drag(android.view.MotionEvent.TOOL_TYPE_STYLUS, 0.5f, 0.45f, 0.5f, 0.55f)
-        assertEquals(3, drawn().size)
+        drag(pen, 0.2f, 0.55f, 0.8f, 0.55f)
+        drag(pen, 0.5f, 0.45f, 0.5f, 0.55f)
+        assertEquals(listOf(PenStroke.Color.RED, PenStroke.Color.WHITE, PenStroke.Color.WHITE), drawn().map { it.color })
         shot("30-draw")
         compose.onNodeWithText("Undo").performClick()
         compose.waitForIdle()
         assertEquals(2, drawn().size)
+        compose.onNodeWithText("Back").performClick()
+        waitFor("Drag the corners")
+        shot("31-crop-again")
         // A drawing is not lost by a slip.
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Keep").performClick()
+        compose.onNodeWithText("Next").performClick()
         val red = drawn().first().points[5].let { (it.x * 800).toInt() to (it.y * 600).toInt() }
         compose.onNodeWithText("Read text").performClick()
         compose.waitUntil(10_000) { controller.recording.value != null }
         val kept = android.graphics.BitmapFactory.decodeFile(controller.recording.value!!.path)
-        assertEquals(800 to 600, kept.width to kept.height) // The pen has not moved the box.
+        assertTrue("${kept.width} ${kept.height}", kept.width in 330..480 && kept.height == 600)
         val pixel = kept.getPixel(red.first, red.second)
         assertTrue("%x".format(pixel), android.graphics.Color.red(pixel) > 180 && android.graphics.Color.green(pixel) < 80)
         assertEquals(0xFFFFEF7A.toInt(), android.graphics.BitmapFactory.decodeFile(file.path).getPixel(red.first, red.second)) // The one in the gallery stays as it was.
