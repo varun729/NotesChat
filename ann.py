@@ -15,6 +15,6 @@ for i,(n,t) in enumerate(exp):
     im.save(f'imga/{n}.jpg',quality=90); out.append(f'{n}|{t}')
     if n in('en1','hi1','de1','mx2'):
         im=Image.open(f'imgc/{n}.jpg').convert('RGB'); pad=round(h*.3); im2=Image.new('RGB',(w,h+pad),(120,95,70)); im2.paste(im,(0,0)); d=ImageDraw.Draw(im2)
-        d.text((w*.1,h+pad*.1),'Ask Anil 6 pm',font=ImageFont.truetype(font,round(pad*.65)),fill=W if n=='hi1' else R,stroke_width=1,stroke_fill=W if n=='hi1' else R)
+        d.text((w*.1,h+pad*.1),'Ask Anil 6 pm',font=ImageFont.truetype(font,round(pad*.5)),fill=W if n=='hi1' else R,stroke_width=1,stroke_fill=W if n=='hi1' else R)
         im2.save(f'imga/{n}w.jpg',quality=90); out.append(f'{n}w|{t}/Ask Anil 6 pm')
 open('imga/exp.txt','w').write('\n'.join(out)+'\n')
