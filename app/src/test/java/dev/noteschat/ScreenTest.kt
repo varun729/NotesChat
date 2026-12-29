@@ -585,7 +585,7 @@ class ScreenTest {
         assertEquals(listOf(7L, 8L, 9L, 10L), seen((1L..10L).map { said(it, it % 2 == 1L, "x") }))
         NotesDb(context).insertMessage(true, "hello")
         val controller = ChatController(context)
-        compose.setContent { AppTheme { Surface { androidx.compose.foundation.layout.Column { dev.noteschat.ui.Composer(true, false, controller) } } } }
+        compose.setContent { AppTheme { Surface { androidx.compose.foundation.layout.Column { dev.noteschat.ui.Composer(true, false, false, controller) } } } }
         waitFor("New task each time")
         shot("24-new-task")
         val switch = compose.onNodeWithText("New task each time")
