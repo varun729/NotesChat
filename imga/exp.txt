@@ -1,0 +1,18 @@
+en1|Call plumber/Mon 4:30 pm/98450 71263
+en1w|Call plumber/Mon 4:30 pm/98450 71263/Ask Anil 6 pm
+en2|Buy: milk 2 L, eggs 12,/bread, curd
+en3|Electricity bill Rs 2,847/due 14 Jan
+en4|WiFi password/mango-4471-Tree
+de1|दूध 2 लीटर/आटा 5 किलो/चीनी
+de1w|दूध 2 लीटर/आटा 5 किलो/चीनी/Ask Anil 6 pm
+de2|डॉक्टर शर्मा/मंगलवार शाम 5 बजे
+de3|बिजली का बिल 14 जनवरी/तक भरना है
+de4|राजू को फोन करो/98860 12345
+hi1|kal subah doodh lana hai/aur bank jaana hai
+hi1w|kal subah doodh lana hai/aur bank jaana hai/Ask Anil 6 pm
+hi2|Ravi ko 1500 rupaye/dene hain Friday tak
+hi3|gas cylinder book karna/29 Dec
+mx1|दवाई after dinner/Crocin 650 mg/रात 9 बजे
+mx2|Meeting कल 11 बजे/Room 4217
+mx2w|Meeting कल 11 बजे/Room 4217/Ask Anil 6 pm
+no1|
