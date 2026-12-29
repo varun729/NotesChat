@@ -85,7 +85,7 @@ class ScreenTest {
         val file = File("build/shots/$name.png").apply { parentFile!!.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
         // The app draws its screen without the GPU, where for example a hardware bitmap is an error.
-        val view = (compose.onRoot().fetchSemanticsNode().root as androidx.compose.ui.platform.ViewRootForTest).view
+        val view = (compose.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().maxBy { it.size.width }.root as androidx.compose.ui.platform.ViewRootForTest).view
         compose.runOnIdle {
             val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(android.graphics.Canvas(picture))
@@ -603,6 +603,7 @@ class ScreenTest {
         db.insertMessage(true, "add milk to the shopping list", newTask = true)
         db.insertMessage(false, "Saved.")
         val controller = ChatController(context)
+        controller.pretend(ModelState.Failed("no model in a test"))
         compose.setContent { AppTheme { Surface { NotesChatUi(controller) } } }
         waitFor("Saved.")
         // Not at the top of the chat, and not after the newest answer.
@@ -642,6 +643,7 @@ class ScreenTest {
         }
         val file = File(context.cacheDir, "shared.png").apply { outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
         val controller = ChatController(context)
+        controller.pretend(ModelState.Failed("no model in a test"))
         compose.setContent { NotesChatUi(controller) }
         controller.openPhoto(android.net.Uri.fromFile(file))
         compose.waitUntil(10_000) { controller.cropping.value != null || controller.voiceProblem.value != null }

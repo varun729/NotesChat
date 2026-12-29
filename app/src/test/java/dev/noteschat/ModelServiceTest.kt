@@ -17,6 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class) // Without the controller, which would also tell the service things.
 class ModelServiceTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val shown get() = shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(1)

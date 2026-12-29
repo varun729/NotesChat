@@ -354,6 +354,12 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         loadMissing()
     }
 
+    /** For tests, where there is no model. */
+    @androidx.annotation.VisibleForTesting
+    internal fun pretend(state: ModelState) {
+        _model.value = state
+    }
+
     /** Nothing is loaded in the background, where the user would not see what the memory is used for, unless a message waits for it. */
     private val mayLoad get() = foreground || _busy.value
 
