@@ -18,6 +18,8 @@ class WithInstructions(private val notes: EditableNotes, private val store: Inst
 
     override fun create(title: String, body: String): Note = notes.create(title, body)
 
+    override fun create(title: String, body: String, created: java.time.LocalDateTime?): Note = notes.create(title, body, created)
+
     override fun append(id: Long, text: String): Note? = if (id != ID) notes.append(id, text) else synchronized(store) {
         store.text = if (store.text.isEmpty()) text else store.text + "\n" + text
         note()

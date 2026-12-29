@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import dev.noteschat.core.Created
 import dev.noteschat.core.EditableNotes
 import dev.noteschat.core.Entry
 import dev.noteschat.core.EventLink
@@ -12,8 +13,9 @@ import dev.noteschat.core.EventLinks
 import dev.noteschat.core.Log
 import dev.noteschat.core.Note
 import dev.noteschat.core.PathIds
+import java.time.LocalDateTime
 
-class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 4), EditableNotes, PathIds {
+class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 5), EditableNotes, PathIds {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.enableWriteAheadLogging()
@@ -22,36 +24,40 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 4)
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, " +
-                "body TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+                "body TEXT NOT NULL, updated_at INTEGER NOT NULL, created TEXT)",
         )
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, from_user INTEGER NOT NULL, " +
                 "text TEXT NOT NULL, cards TEXT NOT NULL, created_at INTEGER NOT NULL, new_task INTEGER NOT NULL DEFAULT 0)",
         )
         db.execSQL("CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE)")
-        db.execSQL("CREATE TABLE IF NOT EXISTS trash (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS trash (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, created TEXT)")
         db.execSQL("CREATE TABLE IF NOT EXISTS links (event INTEGER PRIMARY KEY, note INTEGER NOT NULL, line TEXT NOT NULL, title TEXT NOT NULL, start TEXT NOT NULL)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         onCreate(db)
-        val columns = db.rawQuery("PRAGMA table_info(messages)", null).rows { getString(1) }
-        if ("new_task" !in columns) db.execSQL("ALTER TABLE messages ADD COLUMN new_task INTEGER NOT NULL DEFAULT 0")
+        fun columns(table: String) = db.rawQuery("PRAGMA table_info($table)", null).rows { getString(1) }
+        for (table in listOf("notes", "trash")) if ("created" !in columns(table)) db.execSQL("ALTER TABLE $table ADD COLUMN created TEXT")
+        if ("new_task" !in columns("messages")) db.execSQL("ALTER TABLE messages ADD COLUMN new_task INTEGER NOT NULL DEFAULT 0")
     }
 
     // Notes, as long as no vault is chosen
 
     override fun all(): List<Note> =
-        readableDatabase.rawQuery("SELECT id, title, body, updated_at FROM notes ORDER BY updated_at DESC", null)
+        readableDatabase.rawQuery("SELECT id, title, body, updated_at, created FROM notes ORDER BY updated_at DESC", null)
             .rows { note() }
 
     override fun get(id: Long): Note? =
-        readableDatabase.rawQuery("SELECT id, title, body, updated_at FROM notes WHERE id = ?", arrayOf("$id"))
+        readableDatabase.rawQuery("SELECT id, title, body, updated_at, created FROM notes WHERE id = ?", arrayOf("$id"))
             .rows { note() }.firstOrNull()
 
-    override fun create(title: String, body: String): Note {
+    override fun create(title: String, body: String): Note = create(title, body, Created.now())
+
+    override fun create(title: String, body: String, created: LocalDateTime?): Note {
         val now = System.currentTimeMillis()
-        return Note(writableDatabase.insertOrThrow("notes", null, values(title, body, now)), title, body, now)
+        val id = writableDatabase.insertOrThrow("notes", null, values(title, body, now).apply { put("created", created?.toString()) })
+        return Note(id, title, body, now, created = created)
     }
 
     override fun append(id: Long, text: String): Note? {
@@ -75,21 +81,21 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 4)
     override fun copyToTrash(expected: Note): String? {
         val now = get(expected.id) ?: return null
         if (now.title != expected.title || now.body != expected.body) return null
-        return "${writableDatabase.insertOrThrow("trash", null, values(now.title, now.body, null))}"
+        return "${writableDatabase.insertOrThrow("trash", null, values(now.title, now.body, null).apply { put("created", now.created?.toString()) })}"
     }
 
     override fun inTrash(name: String): Boolean = trashed(name) != null
 
     override fun takeBack(id: Long, name: String, replace: Boolean): Boolean = atOnce {
-        val (title, body) = trashed(name) ?: return@atOnce false
+        val (title, body, created) = trashed(name) ?: return@atOnce false
         if (get(id) != null && !replace) return@atOnce false
-        writableDatabase.replaceOrThrow("notes", null, values(title, body).apply { put("id", id) })
+        writableDatabase.replaceOrThrow("notes", null, values(title, body).apply { put("id", id); put("created", created) })
         writableDatabase.delete("trash", "id = ?", arrayOf(name))
         true
     }
 
-    private fun trashed(name: String): Pair<String, String>? =
-        readableDatabase.rawQuery("SELECT title, body FROM trash WHERE id = ?", arrayOf(name)).rows { getString(0) to getString(1) }.firstOrNull()
+    private fun trashed(name: String): Triple<String, String, String?>? =
+        readableDatabase.rawQuery("SELECT title, body, created FROM trash WHERE id = ?", arrayOf(name)).rows { Triple(getString(0), getString(1), getString(2)) }.firstOrNull()
 
     private fun values(title: String, body: String, time: Long? = System.currentTimeMillis()) = ContentValues().apply {
         put("title", title)
@@ -191,7 +197,7 @@ class NotesDb(context: Context) : SQLiteOpenHelper(context, "notes.db", null, 4)
 
     private fun Note.key() = arrayOf("$id", title, body)
 
-    private fun Cursor.note() = Note(getLong(0), getString(1), getString(2), getLong(3))
+    private fun Cursor.note() = Note(getLong(0), getString(1), getString(2), getLong(3), created = getString(4)?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() })
 
     private fun <T> Cursor.rows(read: Cursor.() -> T): List<T> = use {
         buildList { while (moveToNext()) add(read()) }

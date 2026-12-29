@@ -196,6 +196,7 @@ The app always stores the instructions, the names for speech, the settings, the 
 
 `core/VaultNotes.kt` works on the vault's `.md` files. File names are titles, new notes go in the vault's top folder, and deleted notes move to its `.trash` folder. Front matter, line endings and the final newline are kept. A file that changed in Obsidian after a change was suggested is left alone.
 
+- Every new note starts with the property `created`, for example `created: 2026-12-29T15:25:00`, which Obsidian shows as date and time. The app shows it above the note and never changes it. The model does not see it. Notes from before version 0.27, and notes made in Obsidian, get none. When notes are joined, the time of each one that goes is written under its heading.
 - The vault must be in device storage. Obsidian's own app storage can't be reached by other apps.
 - The app needs Android's "All files access" to reach the vault. It reads only the vault you choose.
 - Renaming a note here does not update links to it in other notes. Rename in Obsidian when that matters.

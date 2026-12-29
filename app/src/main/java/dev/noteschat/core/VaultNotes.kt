@@ -2,6 +2,7 @@ package dev.noteschat.core
 
 import java.io.File
 import java.io.IOException
+import java.time.LocalDateTime
 
 /** Remembers a small, stable number for each file, for the model and for saved confirmations. */
 interface PathIds {
@@ -14,10 +15,10 @@ interface PathIds {
  * The Markdown files of an Obsidian vault as notes. The file name is the title. Files are read again
  * whenever they change, so edits made in Obsidian are seen, and each write replaces a file in one step.
  */
-class VaultNotes(private val root: File, private val ids: PathIds) : EditableNotes {
+class VaultNotes(private val root: File, private val ids: PathIds, private val now: () -> LocalDateTime = Created::now) : EditableNotes {
 
-    /** A file as text, with the details that a write must put back. */
-    private class Read(val note: Note, val size: Long, val crlf: Boolean, val endsWithNewline: Boolean, val utf8: Boolean)
+    /** A file as text, with the details that a write must put back. [head] is the property with the time when it was created. */
+    private class Read(val note: Note, val head: String, val size: Long, val crlf: Boolean, val endsWithNewline: Boolean, val utf8: Boolean)
 
     private val cache = HashMap<String, Read>()
 
@@ -36,10 +37,13 @@ class VaultNotes(private val root: File, private val ids: PathIds) : EditableNot
     @Synchronized
     override fun get(id: Long): Note? = ids.pathOf(id)?.let(::load)?.note
 
+    override fun create(title: String, body: String): Note = create(title, body, now())
+
     @Synchronized
-    override fun create(title: String, body: String): Note {
+    override fun create(title: String, body: String, created: LocalDateTime?): Note {
         val file = free(root, fileName(title))
-        write(file, body)
+        // A text that starts with properties has them already.
+        write(file, if (created == null || body.startsWith("---\n")) body else Created.head(created) + body)
         return checkNotNull(load(path(file))).note
     }
 
@@ -134,12 +138,13 @@ class VaultNotes(private val root: File, private val ids: PathIds) : EditableNot
         // A file that mixes both kinds of line ends stays as it is.
         val crlf = raw.contains("\r\n") && !Regex("(?<!\r)\n").containsMatchIn(raw)
         val text = if (crlf) raw.replace("\r\n", "\n") else raw
-        val note = Note(ids.idOf(path), file.nameWithoutExtension, text.removeSuffix("\n"), time, File(path).parent.orEmpty())
-        return Read(note, size, crlf, text.endsWith("\n"), strict != null).also { cache[path] = it }
+        val head = Created.headOf(text)
+        val note = Note(ids.idOf(path), file.nameWithoutExtension, text.drop(head.length).removeSuffix("\n"), time, File(path).parent.orEmpty(), Created.of(text))
+        return Read(note, head, size, crlf, text.length > head.length && text.endsWith("\n"), strict != null).also { cache[path] = it }
     }
 
     private fun encode(body: String, read: Read): String {
-        val text = if (read.endsWithNewline) body + "\n" else body
+        val text = read.head + if (read.endsWithNewline) body + "\n" else body
         return if (read.crlf) text.replace("\n", "\r\n") else text
     }
 

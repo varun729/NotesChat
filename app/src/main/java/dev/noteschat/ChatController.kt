@@ -27,6 +27,7 @@ import dev.noteschat.core.Log
 import dev.noteschat.core.Names
 import dev.noteschat.core.Note
 import dev.noteschat.core.ProposalStatus
+import dev.noteschat.core.Created
 import dev.noteschat.core.CropBox
 import dev.noteschat.core.Decider
 import dev.noteschat.core.PenStroke
@@ -1646,7 +1647,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             for (note in db.all().reversed()) {
                 val sounds = Recordings.names(note.body).distinct().mapNotNull(Recordings.inApp(context.filesDir)::find)
                 val body = sounds.fold(note.body) { text, sound -> text.replace("![[${sound.name}]]", recordings.copy(sound)) }
-                val moved = if (note.title.equals(VOICE_NOTES, ignoreCase = true)) addTo(VOICE_NOTES, body) else if (note.title.equals(PHOTOS, ignoreCase = true)) addTo(PHOTOS, body) else store.create(note.title, body)
+                val moved = if (note.title.equals(VOICE_NOTES, ignoreCase = true)) addTo(VOICE_NOTES, body) else if (note.title.equals(PHOTOS, ignoreCase = true)) addTo(PHOTOS, body) else store.create(note.title, body, note.created)
                 if (!moved.body.endsWith(body.replace("\r\n", "\n").removeSuffix("\n"))) throw IOException("A note was not copied in full")
                 db.deleteIfUnchanged(note)
                 new[-note.id] = moved.id
@@ -1722,7 +1723,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     }
 
     fun exportMarkdown(): String =
-        store.all().joinToString("\n\n") { "## ${it.title}\n\n${Recordings.describe(it.body)}" } + "\n"
+        store.all().joinToString("\n\n") { "## ${it.title}\n\n${it.created?.let { at -> "Created ${Created.describe(at)}\n\n" }.orEmpty()}${Recordings.describe(it.body)}" } + "\n"
 
     private fun add(message: ChatMessage) {
         synchronized(_messages) { _messages.value += message }

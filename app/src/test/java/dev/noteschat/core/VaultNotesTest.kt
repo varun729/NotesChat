@@ -103,4 +103,52 @@ class VaultNotesTest {
         vault.append(list.id, "c")
         assertEquals("a\r\nb\nc\n", File(root, "Shopping.md").readText())
     }
+
+    @Test fun `a new note says when it was created, and every change keeps that`() {
+        val at = java.time.LocalDateTime.of(2026, 12, 29, 15, 25)
+        val head = "---\ncreated: 2026-12-29T15:25:00\n---\n"
+        val vault = VaultNotes(root, ids) { at }
+        val note = vault.create("Dentist", "Friday")
+        val file = File(root, "Dentist.md")
+        assertEquals(head + "Friday", file.readText())
+        assertEquals("Friday" to at, note.body to note.created)
+        val more = vault.append(note.id, "4 pm")!!
+        assertEquals(listOf("Friday", "4 pm"), more.lines)
+        assertTrue(ChangeApplier(vault).apply(Change.ReplaceLine(note.id, "Dentist", LineRef(2, "4 pm"), "5 pm")))
+        assertEquals(head + "Friday\n5 pm", file.readText())
+        // Undoing a new note still removes it.
+        val other = vault.create("Tooth", "Fees")
+        val name = vault.toTrash(other)!!
+        assertEquals(head + "Fees", File(root, ".trash/$name").readText())
+        assertTrue(vault.takeBack(other.id, name, replace = false))
+        assertTrue(ChangeApplier(vault).undo(Card.Added("c", other.id, "Tooth", "Fees", createdNote = true)))
+        assertTrue(!File(root, "Tooth.md").exists())
+        // Other properties, added in Obsidian, stay in the text as before.
+        file.writeText("---\ntags: [a]\ncreated: 2026-12-29T15:25\n---\nFriday\n")
+        file.setLastModified(1_000_000)
+        val both = vault.get(note.id)!!
+        assertTrue(both.body.startsWith("---\ntags"))
+        assertEquals(at, both.created)
+        vault.append(note.id, "x")
+        assertEquals("---\ntags: [a]\ncreated: 2026-12-29T15:25\n---\nFriday\nx\n", file.readText())
+        // One that comes from the app keeps its own time, or has none.
+        assertEquals("a", vault.create("Old", "a", null).let { File(root, "Old.md").readText() })
+        // An emptied note keeps it too, and so does one with Windows line ends.
+        File(root, "Dos.md").writeText("---\r\ncreated: 2026-12-29T15:25:00\r\n---\r\na\r\n")
+        val dos = vault.all().single { it.title == "Dos" }
+        assertEquals("a", dos.body)
+        assertTrue(vault.replaceIfUnchanged(dos, "Dos", ""))
+        assertEquals("", vault.get(dos.id)!!.body)
+        vault.append(dos.id, "b")
+        assertTrue(File(root, "Dos.md").readText().startsWith("---\r\ncreated: 2026-12-29T15:25:00\r\n---\r\n"))
+        assertEquals("b", vault.get(dos.id)!!.body.trim())
+    }
+
+    @Test fun `joined notes keep the time of each`() {
+        val at = java.time.LocalDateTime.of(2026, 12, 29, 9, 5)
+        val a = Note(1, "Dentist", "Friday", 0, created = at)
+        val b = Note(2, "Tooth", "Fees", 0, created = at.plusHours(8))
+        assertEquals("Friday\n\n## Tooth\n\nCreated 29 Dec 2026, 5:05 pm\n\nFees", Consolidation.join(Consolidation.Group(a, listOf(b))).body)
+        assertEquals("29 Dec 2026, 9:05 am", Created.describe(at))
+    }
 }

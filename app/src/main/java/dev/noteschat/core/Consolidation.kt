@@ -171,7 +171,7 @@ object Consolidation {
                 !repeat
             }
             note.lines.mapTo(seen, ::same)
-            if (rest.any { it.isNotBlank() }) body.append("\n\n## ${note.title}\n\n${rest.joinToString("\n").trim('\n')}")
+            if (rest.any { it.isNotBlank() }) body.append("\n\n## ${note.title}\n\n${note.created?.let { "Created ${Created.describe(it)}\n\n" }.orEmpty()}${rest.joinToString("\n").trim('\n')}")
         }
         return Joined(body.toString(), repeats)
     }

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.noteschat.R
+import dev.noteschat.core.Created
 import dev.noteschat.core.Note
 import dev.noteschat.core.Recordings
 import java.io.IOException
@@ -123,7 +124,7 @@ internal fun BackButton(onBack: () -> Unit) {
     IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_back), contentDescription = "Back") }
 }
 
-private fun edited(note: Note): String = "Updated " +
+private fun edited(note: Note): String = note.created?.let { "Created ${Created.describe(it)} \u00b7 " }.orEmpty() + "Updated " +
     DateUtils.getRelativeTimeSpanString(note.updatedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
 
 private fun write(context: Context, uri: Uri, export: () -> String): Boolean = try {
