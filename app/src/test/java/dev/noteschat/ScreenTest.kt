@@ -82,6 +82,12 @@ class ScreenTest {
     /** The vault as the app sees it, with the same note numbers. */
     private fun notes() = VaultNotes(vault, NotesDb(context))
 
+    /** Without the lines that say when joined notes were created, after checking that they are there. */
+    private fun timeless(text: String): String {
+        assertEquals("## " in text, "Created " in text)
+        return text.replace(Regex("Created \\d+ \\w+ \\d{4}, \\d+:\\d\\d [ap]m\n\n"), "")
+    }
+
     private fun shot(name: String) {
         val file = File("build/shots/$name.png").apply { parentFile!!.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -294,9 +300,9 @@ class ScreenTest {
         val tooth = db.create("Tooth", "Ask about fees")
         val planned = Consolidation.planned(Consolidation.Group(dentist, listOf(tooth)))
         val before = Consolidation.apply(planned, db)!!
-        assertEquals(mapOf("Dentist" to "Friday 4 pm\n\n## Tooth\n\nAsk about fees"), db.all().associate { it.title to it.body })
+        assertEquals(mapOf("Dentist" to "Friday 4 pm\n\n## Tooth\n\nAsk about fees"), db.all().associate { it.title to timeless(it.body) })
         assertEquals(true, Consolidation.undo(before, db))
-        assertEquals(mapOf("Dentist" to "Friday 4 pm", "Tooth" to "Ask about fees"), db.all().associate { it.title to it.body })
+        assertEquals(mapOf("Dentist" to "Friday 4 pm", "Tooth" to "Ask about fees"), db.all().associate { it.title to timeless(it.body) })
         assertEquals(false, db.inTrash(before.copy))
         val again = Consolidation.apply(Consolidation.planned(Consolidation.Group(db.get(dentist.id)!!, listOf(db.get(tooth.id)!!))), db)!!
         db.clearMessages()
@@ -316,6 +322,12 @@ class ScreenTest {
         val db = NotesDb(context)
         assertEquals("Monday", db.all().single().body)
         assertEquals(true, db.copyToTrash(db.all().single()) != null)
+        // Nobody knows when that one was created, but a new one says so, also after a visit to the trash.
+        assertEquals(null, db.all().single().created)
+        val new = db.create("Dentist", "Friday")
+        assertEquals(java.time.LocalDate.now(), new.created!!.toLocalDate())
+        db.takeBack(new.id, db.toTrash(new)!!, replace = false)
+        assertEquals(new.created, db.get(new.id)!!.created)
     }
 
     @Test fun `a vault that is gone is not made anew, and nothing is kept elsewhere`() {
@@ -357,7 +369,7 @@ class ScreenTest {
         compose.waitUntil(10_000) { controller.leftNotes.value == 0 && !controller.busy.value }
         assertEquals(
             mapOf("Dentist" to "Another note", "Dentist 2" to "Friday 4 pm", "Gym" to "Monday\n![[${linked.name}]]", "Voice notes" to "![[${loose.name}]]"),
-            notes().all().associate { it.title to it.body },
+            notes().all().associate { it.title to timeless(it.body) },
         )
         assertEquals(setOf(linked.name, loose.name), recordings.list()!!.toSet())
         assertEquals(emptyList<File>(), old.listFiles()!!.toList())
@@ -563,6 +575,7 @@ class ScreenTest {
             }
         }
         waitFor("Recording  0:05")
+        waitFor("Created ")
         shot("9-note")
     }
 
@@ -946,7 +959,7 @@ class ScreenTest {
         waitFor("Replaced")
         compose.onNodeWithText("Add it again").performClick()
         waitFor("Added again")
-        val saved = notes().all().associate { it.title to it.body }
+        val saved = notes().all().associate { it.title to timeless(it.body) }
         assertEquals(mapOf("Shopping list" to "milk\neggs\nmilk", "Dentist" to "Dentist is on 1 January at 5 pm"), saved)
     }
 
@@ -960,7 +973,7 @@ class ScreenTest {
         val groups = listOf(Consolidation.Group(dentist, listOf(tooth)), Consolidation.Group(car, listOf(service)))
         val message = db.insertMessage(false, Consolidation.summary(12, 7, groups, vault = true))
         db.updateMessage(message.copy(cards = listOf(Card.Plan("p", groups.map(Consolidation::planned)))))
-        fun state() = notes().all().associate { it.title to it.body }
+        fun state() = notes().all().associate { it.title to timeless(it.body) }
         val start = state()
         val controller = ChatController(context)
         compose.setContent { NotesChatUi(controller) }
@@ -1006,9 +1019,9 @@ class ScreenTest {
         compose.onNodeWithText("Move and join all").performClick()
         waitFor("Moved 3 notes to the vault. Joined 4 notes into 2.")
         assertEquals(emptyList<Any>(), db.all())
-        assertEquals("Friday 4 pm\n\n## Tooth\n\nAsk about fees\n", File(vault, "Health/Dentist.md").readText())
-        assertEquals("Tyres 33 psi\n\n## Car\n\nService on 12 January\n", File(vault, "Car.md").readText())
-        assertEquals("mango-4471", File(vault, "Wifi.md").readText())
+        assertEquals("Friday 4 pm\n\n## Tooth\n\nAsk about fees\n", timeless(File(vault, "Health/Dentist.md").readText()))
+        assertEquals("Tyres 33 psi\n\n## Car\n\nService on 12 January\n", timeless(File(vault, "Car.md").readText()))
+        assertTrue(File(vault, "Wifi.md").readText().matches(Regex("---\ncreated: \\d{4}-\\d\\d-\\d\\dT[\\d:]{8}\n---\nmango-4471"))) // With the time from the app.
         compose.onNodeWithText("Undo").performClick()
         waitFor("now all in the vault")
         assertEquals(setOf("Dentist", "Car", "Tooth", "Car 2", "Wifi"), notes().all().map { it.title }.toSet())
