@@ -29,6 +29,7 @@ import dev.noteschat.core.Note
 import dev.noteschat.core.ProposalStatus
 import dev.noteschat.core.CropBox
 import dev.noteschat.core.Decider
+import dev.noteschat.core.PenStroke
 import dev.noteschat.core.Recordings
 import dev.noteschat.core.Similar
 import dev.noteschat.core.Speech
@@ -71,6 +72,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -849,8 +851,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     /** Where the camera app puts its photo. */
     val cameraFile = File(context.cacheDir, "camera/photo.jpg")
 
-    /** A photo that the user is cropping. */
-    class Cropping(val photo: Bitmap, val fromCamera: Boolean)
+    /** A photo that the user is cropping, and what was drawn on it. */
+    class Cropping(val photo: Bitmap, val fromCamera: Boolean, val drawn: List<PenStroke> = emptyList())
 
     private val _cropping = MutableStateFlow<Cropping?>(null)
     val cropping: StateFlow<Cropping?> = _cropping.asStateFlow()
@@ -888,7 +890,33 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     fun turnPhoto() {
         val old = _cropping.value ?: return
         val turn = Matrix().apply { postRotate(90f) }
-        _cropping.value = Cropping(Bitmap.createBitmap(old.photo, 0, 0, old.photo.width, old.photo.height, turn, true), old.fromCamera)
+        _cropping.value = Cropping(Bitmap.createBitmap(old.photo, 0, 0, old.photo.width, old.photo.height, turn, true), old.fromCamera, old.drawn.map { it.turned() })
+    }
+
+    fun drawOnPhoto(stroke: PenStroke) = redraw { it + stroke }
+
+    fun undoDrawing() = redraw { it.dropLast(1) }
+
+    private fun redraw(change: (List<PenStroke>) -> List<PenStroke>) = _cropping.update { it?.run { Cropping(photo, fromCamera, change(drawn)) } }
+
+    /** A copy of the photo with the lines on it. */
+    private fun Cropping.withDrawing(): Bitmap {
+        if (drawn.isEmpty()) return photo
+        val copy = checkNotNull(photo.copy(Bitmap.Config.ARGB_8888, true)) { "Not enough memory" }
+        val canvas = android.graphics.Canvas(copy)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = PenStroke.WIDTH * maxOf(copy.width, copy.height)
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        for (stroke in drawn) {
+            paint.color = stroke.color.argb
+            val path = android.graphics.Path()
+            stroke.points.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x * copy.width, p.y * copy.height) else path.lineTo(p.x * copy.width, p.y * copy.height) }
+            canvas.drawPath(path, paint)
+        }
+        return copy
     }
 
     fun cancelCrop() {
@@ -897,10 +925,11 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
 
     /** Keeps this part of the photo for the next message, and reads the text in it. */
     fun usePhoto(box: CropBox) {
-        val photo = _cropping.value?.photo ?: return
+        val chosen = _cropping.value ?: return
         _cropping.value = null
         scope.launch {
             try {
+                val photo = chosen.withDrawing()
                 val (x, y, w, h) = box.pixels(photo.width, photo.height)
                 val part = Bitmap.createBitmap(photo, x, y, w, h)
                 val scale = minOf(1f, KEEP_SIZE.toFloat() / maxOf(w, h))

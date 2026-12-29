@@ -73,7 +73,10 @@ fun NotesChatUi(controller: ChatController) {
         CompositionLocalProvider(LocalRecordings provides recordings) {
             val crop = cropping
             when {
-                crop != null -> CropScreen(crop.photo, crop.fromCamera, controller::turnPhoto, controller::usePhoto, controller::cancelCrop)
+                crop != null -> CropScreen(
+                    crop.photo, crop.fromCamera, crop.drawn, controller::drawOnPhoto, controller::undoDrawing,
+                    controller::turnPhoto, controller::usePhoto, controller::cancelCrop,
+                )
                 showNames -> NamesScreen(
                     saved = names,
                     found = remember(instructions, notes) { Names.found(instructions, notes) },

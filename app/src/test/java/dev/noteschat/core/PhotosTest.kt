@@ -85,5 +85,12 @@ class PhotosTest {
         assertEquals(listOf(0, 0, 3, 5), CropBox().pixels(3, 5))
     }
 
+    @Test fun `a line stays at its place when the photo is turned`() {
+        val line = PenStroke(PenStroke.Color.RED, listOf(PenStroke.point(0.25f, 0f), PenStroke.point(-3f, 9f)))
+        assertEquals(listOf(PenStroke.Point(0.25f, 0f), PenStroke.Point(0f, 1f)), line.points)
+        assertEquals(listOf(PenStroke.Point(1f, 0.25f), PenStroke.Point(0f, 0f)), line.turned().points)
+        assertEquals(line, line.turned().turned().turned().turned())
+    }
+
     private fun CropBox.round() = listOf(left, top, right, bottom).map { Math.round(it * 1000) / 1000f }.let { (a, b, c, d) -> CropBox(a, b, c, d) }
 }
