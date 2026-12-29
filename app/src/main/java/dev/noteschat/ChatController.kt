@@ -38,6 +38,7 @@ import dev.noteschat.core.VaultNotes
 import dev.noteschat.core.WithInstructions
 import dev.noteschat.core.describe
 import dev.noteschat.data.ChatMessage
+import dev.noteschat.data.canUndo
 import dev.noteschat.data.contextOf
 import dev.noteschat.data.startsTask
 import dev.noteschat.data.NotesDb
@@ -1266,13 +1267,14 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                         (if (chosen.isEmpty()) "" else "Joined ${done.sumOf { it.merge.size + 1 }} notes into ${done.size}.") +
                         if (left > 0) " $left ${if (left == 1) "set was" else "sets were"} left alone, because a note changed in the meantime." else "",
                     before = results.filterNotNull(),
+                    doneAt = System.currentTimeMillis(),
                 )
             }
         }
     }
 
     fun undoPlan(messageId: Long, cardId: String) = answerCard<Card.Plan>(messageId, cardId) { card ->
-        if (card.before.isEmpty()) return@answerCard card
+        if (_messages.value.firstOrNull { it.id == messageId }?.canUndo(card) != true) return@answerCard card
         val undone = card.before.map { before ->
             try {
                 Consolidation.undo(before, store)
@@ -1556,7 +1558,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             edit(messageId) { message ->
                 var questions = emptyList<Card>()
                 val cards = message.cards.map { card ->
-                    if (card is Card.Added && card.id == cardId && !card.undone && attempt { applier().undo(card) }) {
+                    if (card is Card.Added && card.id == cardId && message.canUndo(card) && attempt { applier().undo(card) }) {
                         synchronized(events) { events += "The user took back this addition to note ${card.noteId}: ${card.text.take(200)}" }
                         questions = questions + askAboutRecordings(card.text)
                         card.copy(undone = true)

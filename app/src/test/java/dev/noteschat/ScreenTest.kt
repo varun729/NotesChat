@@ -59,6 +59,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import dev.noteschat.core.ProposalStatus
+import dev.noteschat.data.canUndo
 import org.robolectric.shadows.ShadowEnvironment
 
 /** The real screens, controller and database. Only the model is missing. */
@@ -292,6 +294,46 @@ class ScreenTest {
         assertEquals(true, controller.modelNotice.value!!.contains("back to Gemma"))
         assertEquals(LocalModel.GEMMA, ChatController(context).which.value)
         assertNull(ChatController(context).modelNotice.value)
+    }
+
+    @Test fun `undo is gone after three hours`() {
+        val hour = 60 * 60 * 1000L
+        val at = System.currentTimeMillis() - 5 * hour
+        val added = Card.Added("a", 1, "Home", "milk", createdNote = false)
+        val message = dev.noteschat.data.ChatMessage(1, false, "Saved.", listOf(added), at)
+        assertEquals(listOf(true, false), listOf(at + 3 * hour - 1, at + 3 * hour).map { message.canUndo(added, it) })
+        // A plan can be confirmed long after it was made, and the time runs from there.
+        val before = listOf(Consolidation.Before(1, "x", 0, emptyMap()))
+        val plan = Card.Plan("p", emptyList(), ProposalStatus.APPLIED, before = before, doneAt = at + 4 * hour)
+        assertEquals(plan, dev.noteschat.data.CardJson.decode(dev.noteschat.data.CardJson.encode(listOf(plan))).single())
+        assertEquals(listOf(true, false), listOf(at + 6 * hour, at + 7 * hour).map { message.canUndo(plan, it) })
+        assertEquals(false, message.canUndo(plan.copy(doneAt = 0)))
+
+        // On the screen, and for a tap that comes too late.
+        val note = notes().create("Home", "milk")
+        val db = NotesDb(context)
+        db.insertMessage(false, "Saved.").let { db.updateMessage(it.copy(cards = listOf(added.copy(noteId = note.id)))) }
+        ChatController(context).let { controller ->
+            compose.setContent { AppTheme { Messages(controller.messages.collectAsState().value, false, controller, {}, Modifier.fillMaxSize()) } }
+            waitFor("Added to Home")
+            compose.onNodeWithText("Undo").assertExists()
+        }
+        db.writableDatabase.execSQL("UPDATE messages SET created_at = $at")
+        val late = ChatController(context)
+        compose.waitUntil(10_000) { late.messages.value.isNotEmpty() }
+        late.undo(late.messages.value.single().id, "a")
+        Thread.sleep(500)
+        assertEquals("milk", notes().all().single().body)
+        assertEquals(false, (late.messages.value.single().cards.single() as Card.Added).undone)
+    }
+
+    @Test fun `an old addition shows no undo`() {
+        val added = Card.Added("a", 1, "Home", "milk", createdNote = false)
+        val old = dev.noteschat.data.ChatMessage(1, false, "Saved.", listOf(added), System.currentTimeMillis() - 4 * 60 * 60 * 1000L)
+        val controller = ChatController(context)
+        compose.setContent { AppTheme { Messages(listOf(old), false, controller, {}, Modifier.fillMaxSize()) } }
+        waitFor("Added to Home")
+        compose.onNodeWithText("Undo").assertDoesNotExist()
     }
 
     @Test fun `without a vault, joining notes and undoing it work in the app`() {

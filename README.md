@@ -2,7 +2,7 @@
 
 A chat interface to your notes, with a language model running on the phone: Gemma 4 E4B, or optionally NVIDIA's Nemotron 3.5 Bolt E4B. Built for the Galaxy S23 Ultra.
 
-- **New text** is saved immediately, to a matching note or a new one. Each addition has an Undo button.
+- **New text** is saved immediately, to a matching note or a new one. Each addition has an Undo button for three hours.
 - **Duplicates:** text you have already is not saved twice. If a new line is like an older one, also in other words or across Hindi and English, both are kept and the app offers to replace the older one.
 - **Edits, renames and deletions** appear as a card showing the exact text affected. Nothing happens until you tap the button or type "yes".
 - **Questions** are answered from your notes.
@@ -129,7 +129,7 @@ The app logs what it does: each message, what the model asked for and got, error
 - **The reply** says how many notes were compared, how many sets Gemma checked and how many notes took no part. The logs have each set with Gemma's answer.
 - **Joining** (`core/Consolidation.kt`) is done by code, not by a model. The longest note stays and takes in the others word for word, each under a heading with its old title. Exact repeats of a line are left out only between plain lists with the same title. The other files move to `.trash`.
 - **Left alone:** notes that others or a canvas link to, notes with properties, and notes named in the instructions are never merged away, but can take in others. Daily notes, templates, drawings, empty and very long notes take no part.
-- **Undo** puts all files back, unless the joined note was edited since or `.trash` was emptied. The version of the joined note from before is kept in `.trash` too. Notes that moved to the vault stay there. Without a vault, the old versions are kept in the app until the chat is cleared.
+- **Undo**, for three hours after joining, puts all files back, unless the joined note was edited since or `.trash` was emptied. The version of the joined note from before is kept in `.trash` too. Notes that moved to the vault stay there. Without a vault, the old versions are kept in the app until the chat is cleared.
 - A set is skipped if one of its notes changed after the plan was made.
 
 ## Instructions

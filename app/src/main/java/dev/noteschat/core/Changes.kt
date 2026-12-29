@@ -67,6 +67,11 @@ data class PlannedGroup(
 sealed interface Card {
     val id: String
 
+    companion object {
+        /** For how long an addition or a joining of notes can be undone. */
+        const val UNDO_MILLIS = 3 * 60 * 60 * 1000L
+    }
+
     /** Text that was already added. [undone] is set if the user took it back. */
     data class Added(
         override val id: String,
@@ -102,6 +107,8 @@ sealed interface Card {
         val outcome: String = "",
         val before: List<Consolidation.Before> = emptyList(),
         val move: Int = 0,
+        /** When the notes were joined, in milliseconds. 0 in cards from before version 0.28. */
+        val doneAt: Long = 0,
     ) : Card
 
     /** Text that was not added, because note [noteId] has it already. The user can add it again. */

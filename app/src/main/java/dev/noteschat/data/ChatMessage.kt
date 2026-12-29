@@ -23,6 +23,13 @@ data class ChatMessage(
     val newTask: Boolean = false,
 )
 
+/** Whether what [card] did can still be undone. It is too late after three hours, because later work builds on it. */
+fun ChatMessage.canUndo(card: Card, now: Long = System.currentTimeMillis()): Boolean = when (card) {
+    is Card.Added -> !card.undone && now - createdAt < Card.UNDO_MILLIS
+    is Card.Plan -> card.before.isNotEmpty() && now - (if (card.doneAt > 0) card.doneAt else createdAt) < Card.UNDO_MILLIS
+    else -> false
+}
+
 /**
  * Whether the next message starts a new task. It does unless the user wants the earlier ones in view, or the app has
  * just asked something, because "the blue one" means nothing without its question.
@@ -67,7 +74,7 @@ object CardJson {
             .put("title", card.noteTitle).put("text", card.text).put("created", card.createdNote).put("undone", card.undone)
             .put("entry", card.entry?.let(::encode))
         is Card.Plan -> JSONObject().put("type", "plan").put("id", card.id).put("status", card.status.name)
-            .put("outcome", card.outcome).put("move", card.move).put("before", JSONArray(card.before.map { b ->
+            .put("outcome", card.outcome).put("move", card.move).put("doneAt", card.doneAt).put("before", JSONArray(card.before.map { b ->
                 JSONObject().put("keep", b.keep).put("copy", b.copy).put("mark", b.mark)
                     .put("merged", JSONObject(b.merged.mapKeys { it.key.toString() }))
             }))
@@ -134,6 +141,7 @@ object CardJson {
                     }
                 },
                 o.optInt("move"),
+                o.optLong("doneAt"),
             )
         }
         if (o.getString("type") == "recording") {

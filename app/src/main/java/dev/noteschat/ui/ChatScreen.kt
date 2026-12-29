@@ -54,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -80,6 +81,7 @@ import dev.noteschat.core.ProposalStatus
 import dev.noteschat.core.Recordings
 import dev.noteschat.core.WithInstructions
 import dev.noteschat.data.ChatMessage
+import dev.noteschat.data.canUndo
 import dev.noteschat.data.PhoneCalendar
 import dev.noteschat.llm.LocalModel
 import kotlinx.coroutines.delay
@@ -399,6 +401,14 @@ internal fun Messages(
     val last = messages.last()
     // The one being answered. A question about the calendar can come after it while it waits for the model.
     val open = messages.lastOrNull { !it.fromUser && it.text.isEmpty() && it.cards.isEmpty() } ?: last
+    // "Undo" goes away by itself when its time is over.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(messages) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(30_000)
+        }
+    }
     // The list is reversed, so index 0 is the newest message and stays in view as it grows.
     LaunchedEffect(last.id) { list.animateScrollToItem(0) }
     LazyColumn(
@@ -414,7 +424,7 @@ internal fun Messages(
                 if (message.newTask && message.id != messages.first().id) TaskLine()
                 UserMessage(message.text)
             }
-            else Reply(message, waiting = if (busy && message.id == open.id) { if (loading) "Loading the model…" else kind?.status ?: "Thinking…" } else null, controller, onOpenNote)
+            else Reply(message, waiting = if (busy && message.id == open.id) { if (loading) "Loading the model…" else kind?.status ?: "Thinking…" } else null, now, controller, onOpenNote)
         }
     }
 }
@@ -445,7 +455,7 @@ private fun UserMessage(text: String) {
 }
 
 @Composable
-private fun Reply(message: ChatMessage, waiting: String?, controller: ChatController, onOpenNote: (Long) -> Unit) {
+private fun Reply(message: ChatMessage, waiting: String?, now: Long, controller: ChatController, onOpenNote: (Long) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (message.text.isNotEmpty()) SelectionContainer { Text(message.text) }
         else if (waiting != null) Text(waiting, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -454,7 +464,7 @@ private fun Reply(message: ChatMessage, waiting: String?, controller: ChatContro
                 is Card.Added -> AddedCard(
                     card,
                     onOpen = { onOpenNote(card.noteId) },
-                    onUndo = { controller.undo(message.id, card.id) },
+                    onUndo = { controller.undo(message.id, card.id) }.takeIf { message.canUndo(card, now) },
                 )
                 is Card.Plan -> PlanCard(
                     card,
@@ -462,7 +472,7 @@ private fun Reply(message: ChatMessage, waiting: String?, controller: ChatContro
                     onChoose = { i, chosen -> controller.choosePlanGroup(message.id, card.id, i, chosen) },
                     onConfirm = { controller.answerPlan(message.id, card.id, confirmed = true) },
                     onCancel = { controller.answerPlan(message.id, card.id, confirmed = false) },
-                    onUndo = { controller.undoPlan(message.id, card.id) },
+                    onUndo = { controller.undoPlan(message.id, card.id) }.takeIf { message.canUndo(card, now) },
                 )
                 is Card.Duplicate -> DuplicateCard(
                     card,
@@ -518,7 +528,7 @@ private fun CardFrame(accent: Color, title: String, onOpen: (() -> Unit)? = null
 }
 
 @Composable
-private fun AddedCard(card: Card.Added, onOpen: () -> Unit, onUndo: () -> Unit) {
+private fun AddedCard(card: Card.Added, onOpen: () -> Unit, onUndo: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     val instruction = card.noteId == WithInstructions.ID
     if (card.undone) {
@@ -534,7 +544,7 @@ private fun AddedCard(card: Card.Added, onOpen: () -> Unit, onUndo: () -> Unit) 
         Clip(card.text)
         card.entry?.let { EntryText(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            TextButton(onClick = onUndo, contentPadding = PaddingValues(0.dp)) { Text("Undo") }
+            if (onUndo != null) TextButton(onClick = onUndo, contentPadding = PaddingValues(0.dp)) { Text("Undo") }
             card.entry?.let { OpenEntry(it) }
         }
     }
@@ -647,7 +657,7 @@ private fun PlanCard(
     onChoose: (Int, Boolean) -> Unit,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
-    onUndo: () -> Unit,
+    onUndo: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val pending = card.status == ProposalStatus.PENDING
@@ -679,7 +689,7 @@ private fun PlanCard(
             }
         } else {
             Outcome(card.outcome)
-            if (card.before.isNotEmpty()) TextButton(onClick = onUndo, contentPadding = PaddingValues(0.dp)) { Text("Undo") }
+            if (onUndo != null) TextButton(onClick = onUndo, contentPadding = PaddingValues(0.dp)) { Text("Undo") }
         }
     }
 }
