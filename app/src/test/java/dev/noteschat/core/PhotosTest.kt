@@ -95,5 +95,28 @@ class PhotosTest {
         assertEquals(line, line.turned().turned().turned().turned())
     }
 
+    @Test fun `what the camera printed is left out, and what is on the paper stays`() {
+        val taken = java.time.LocalDateTime.of(2026, 12, 30, 15, 5)
+        fun left(text: String) = PhotoStamp.remove(text, taken)
+        for (stamp in listOf("30 Dec 2026, 15:05", "December 30, 2026 3:05 PM", "2026/12/30 15:06", "2026-12-30 15:05:41", "30/12/2026 3:04 pm", "12/30/26 03:05 PM",
+            "Wed, 30 Dec 2026 3:05 pm", "Galaxy S23 Ultra\n30 December 2026 15:05", "Galaxy S23 Ultra", "Samsung Galaxy S23 Ultra | 30.12.2026 | 15:05", "30 Dec 2026\n15:05", "Galaxy S23 Ultra\n30 December 2026", "Shot on my Galaxy")) {
+            assertEquals(stamp, "Call Ravi\n4 pm", left("Call Ravi\n4 pm\n$stamp"))
+            assertEquals(stamp, "Call Ravi\n4 pm", left("$stamp\nCall Ravi\n4 pm"))
+        }
+        for (paper in listOf("Dentist 30 Dec 2026 3:05 pm", "Meeting\n30 Dec 2026\n6 pm", "31 Dec 2026, 15:05", "30 Dec 2026, 18:00", "Bill due 30/12/2026", "Milk\n30 Dec 2026", "Room 15:05", "Buy Galaxy S23 Ultra cover", "3:05 pm", "98450 71263")) assertEquals(paper, left(paper))
+        assertEquals("", left("30 Dec 2026, 15:05"))
+        // As the S23 Ultra prints it.
+        assertEquals("TASTY\nCORNER\nBY : BLUE LAKE HOTEL", left("TASTY\nCORNER\nBY : BLUE LAKE HOTEL\n30 Dec 2026 3:07 pm"))
+    }
+
+    @Test fun `the time beside a photo is not for the model`() {
+        val line = Recordings.withTime("![[Photo 2026-12-30 151200.jpg]]", java.time.LocalDateTime.of(2026, 12, 30, 15, 12))
+        assertEquals("![[Photo 2026-12-30 151200.jpg]] 30 Dec 2026, 3:12 pm", line)
+        assertEquals("30 Dec 2026, 3:12 pm", Recordings.time(line))
+        assertEquals(null, Recordings.time("![[Photo 2026-12-30 151200.jpg]]"))
+        assertEquals(listOf("Photo 2026-12-30 151200.jpg"), Recordings.names(line))
+        assertEquals("milk\n(photo)", Recordings.describe("milk\n$line"))
+    }
+
     private fun CropBox.round() = listOf(left, top, right, bottom).map { Math.round(it * 1000) / 1000f }.let { (a, b, c, d) -> CropBox(a, b, c, d) }
 }

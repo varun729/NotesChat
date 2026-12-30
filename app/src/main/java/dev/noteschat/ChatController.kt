@@ -31,6 +31,7 @@ import dev.noteschat.core.Created
 import dev.noteschat.core.CropBox
 import dev.noteschat.core.Decider
 import dev.noteschat.core.PenStroke
+import dev.noteschat.core.PhotoStamp
 import dev.noteschat.core.Recordings
 import dev.noteschat.core.Similar
 import dev.noteschat.core.Speech
@@ -243,6 +244,14 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
 
     /** A recording that goes with the next message. It is a file, so it outlives the app being closed. */
     val recording: StateFlow<File?> = _recording.asStateFlow()
+
+    /** Whether the photo that waits is kept as it is, without reading it. */
+    private val _photoNote = MutableStateFlow(settings.getBoolean(PHOTO_NOTE, false))
+    val photoNote: StateFlow<Boolean> = _photoNote.asStateFlow()
+    private fun setPhotoNote(on: Boolean) {
+        _photoNote.value = on
+        settings.edit().putBoolean(PHOTO_NOTE, on).commit()
+    }
     val player = Player(context)
     private val _useEarlier = MutableStateFlow(settings.getBoolean(EARLIER, false))
 
@@ -854,7 +863,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     val cameraFile = File(context.cacheDir, "camera/photo.jpg")
 
     /** A photo that the user is cropping, and what was drawn on it. */
-    class Cropping(val photo: Bitmap, val fromCamera: Boolean, val drawn: List<PenStroke> = emptyList())
+    class Cropping(val photo: Bitmap, val fromCamera: Boolean, val taken: LocalDateTime, val drawn: List<PenStroke> = emptyList())
 
     private val _cropping = MutableStateFlow<Cropping?>(null)
     val cropping: StateFlow<Cropping?> = _cropping.asStateFlow()
@@ -875,7 +884,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                     val longest = maxOf(info.size.width, info.size.height)
                     if (longest > OPEN_SIZE) decoder.setTargetSize((info.size.width.toLong() * OPEN_SIZE / longest).toInt().coerceAtLeast(1), (info.size.height.toLong() * OPEN_SIZE / longest).toInt().coerceAtLeast(1))
                 }
-                _cropping.value = Cropping(photo, fromCamera)
+                _cropping.value = Cropping(photo, fromCamera, takenAt(bytes) ?: LocalDateTime.now())
             } catch (e: Exception) {
                 Log.e(TAG, "The photo was not opened", e)
                 _voiceProblem.value = "This photo could not be opened: ${e.message}"
@@ -885,6 +894,14 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         }
     }
 
+    /** When the camera says that it took the photo. */
+    private fun takenAt(photo: ByteArray): LocalDateTime? = try {
+        android.media.ExifInterface(photo.inputStream()).getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL)
+            ?.let { LocalDateTime.parse(it.trim(), DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")) }
+    } catch (_: Exception) { // Such as a screenshot.
+        null
+    }
+
     fun noCamera() {
         _voiceProblem.value = "No camera app was found."
     }
@@ -892,14 +909,14 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     fun turnPhoto() {
         val old = _cropping.value ?: return
         val turn = Matrix().apply { postRotate(90f) }
-        _cropping.value = Cropping(Bitmap.createBitmap(old.photo, 0, 0, old.photo.width, old.photo.height, turn, true), old.fromCamera, old.drawn.map { it.turned() })
+        _cropping.value = Cropping(Bitmap.createBitmap(old.photo, 0, 0, old.photo.width, old.photo.height, turn, true), old.fromCamera, old.taken, old.drawn.map { it.turned() })
     }
 
     fun drawOnPhoto(stroke: PenStroke) = redraw { it + stroke }
 
     fun undoDrawing() = redraw { it.dropLast(1) }
 
-    private fun redraw(change: (List<PenStroke>) -> List<PenStroke>) = _cropping.update { it?.run { Cropping(photo, fromCamera, change(drawn)) } }
+    private fun redraw(change: (List<PenStroke>) -> List<PenStroke>) = _cropping.update { it?.run { Cropping(photo, fromCamera, taken, change(drawn)) } }
 
     /** A copy of [part] with the lines on it. It is what [box] holds of the photo. */
     private fun List<PenStroke>.drawnOn(part: Bitmap, box: CropBox): Bitmap {
@@ -926,8 +943,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         _cropping.value = null
     }
 
-    /** Keeps this part of the photo for the next message, and reads the text in it. */
-    fun usePhoto(box: CropBox) {
+    /** Keeps this part of the photo for the next message. Its text is only read if the user wants that. Else it is a photo note. */
+    fun usePhoto(box: CropBox, readText: Boolean = true) {
         val chosen = _cropping.value ?: return
         _cropping.value = null
         scope.launch {
@@ -941,13 +958,15 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 val file = File(unsentFolder, Recordings.photoName(LocalDateTime.now()))
                 // Written anew, so the place where it was taken is not in the file.
                 file.outputStream().use { check(small.compress(Bitmap.CompressFormat.JPEG, 90, it)) { "The photo could not be stored" } }
+                file.setLastModified(chosen.taken.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()) // For reading it later.
+                setPhotoNote(!readText)
                 _recording.value = file
             } catch (e: Exception) {
                 Log.e(TAG, "The photo was not stored", e)
                 _voiceProblem.value = "The photo could not be stored: ${e.message}"
                 return@launch
             }
-            read()
+            if (readText) read()
         }
     }
 
@@ -964,6 +983,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             return
         }
         _voiceProblem.value = null
+        setPhotoNote(false)
         while (!_busy.compareAndSet(false, true)) _busy.first { !it }
         discardSpeech = false
         ModelService.tell(context) { it.copy(working = true) }
@@ -971,6 +991,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         try {
             if (_recording.value != photo) return
             val jpeg = photo.readBytes()
+            val taken = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(photo.lastModified()), java.time.ZoneId.systemDefault())
             // While the camera was open, Android may have freed the memory of the model.
             val text = withModel(discarding, otherwise = { null }) {
                 settings.edit().putBoolean(TRYING_PHOTO, true).putBoolean(TRYING_PRECISE, foreground && _which.value == LocalModel.GEMMA && _precise.value).commit()
@@ -989,6 +1010,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 } finally {
                     settings.edit().remove(TRYING_PHOTO).remove(TRYING_PRECISE).commit()
                 }
+            }?.let { read ->
+                PhotoStamp.remove(read, taken).also { if (it.length < read.length) Log.i(TAG, "Left out what the camera printed on the photo") }
             }
             if (discardSpeech || _recording.value != photo) return
             if (text == null) _voiceProblem.value = "The model isn't loaded, so the photo was not read. It stays here."
@@ -1012,6 +1035,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         player.stop()
         _recording.value?.delete()
         _recording.value = null
+        setPhotoNote(false)
     }
 
     fun findRecording(name: String): File? = recordings.find(name)
@@ -1039,6 +1063,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             try {
                 historyLoaded.join()
                 val earlier = _messages.value
+                val photoNote = sound != null && Recordings.isPhoto(sound.name) && _photoNote.value
                 val newTask = !answersCard(text, earlier) && startsTask(earlier, _useEarlier.value)
                 try {
                     add(db.insertMessage(true, text.ifEmpty { if (sound != null && Recordings.isPhoto(sound.name)) ONLY_PHOTO else ONLY_SOUND }, newTask))
@@ -1049,15 +1074,17 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 }
                 if (_draft.value.trim() == text) write("")
                 // A recording that is waiting does not belong to a typed "yes" or "no", so it stays.
-                if (text.isNotEmpty() && answerConfirmation(text, earlier)) return@launch
+                if (text.isNotEmpty() && !photoNote && answerConfirmation(text, earlier)) return@launch
                 if (sound == null && Consolidation.isAskedFor(text)) return@launch planConsolidation()
                 if (sound != null) {
-                    link = recordings.save(sound)
+                    link = recordings.save(sound).let { if (Recordings.isPhoto(sound.name)) Recordings.withTime(it, LocalDateTime.now()) else it }
                     // Until a note has the link, only this knows about the file.
                     settings.edit().putString(UNFILED, link).commit()
                     _recording.value = null
+                    setPhotoNote(false)
                 }
-                if (text.isNotEmpty()) answer(text, earlier, newTask, link) else add(db.insertMessage(false, "The ${thing(link)} is saved."))
+                // A photo note goes past the model, so nothing in it can become a reminder.
+                if (text.isNotEmpty() && !photoNote) answer(text, earlier, newTask, link) else add(db.insertMessage(false, "The ${thing(link)} is saved."))
                 link?.let { keepInNote(text, it) }
                 settings.edit().remove(UNFILED).commit()
             } catch (e: IOException) {
@@ -1083,13 +1110,14 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         val reply = _messages.value.last { !it.fromUser && it.text != CALENDAR_CHANGED }
         if (reply.cards.any { it is Card.Added && link in it.text }) return
         val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH))
-        val body = "$time${if (text.isEmpty()) "" else ": $text"}\n$link"
+        // A photo has its time beside it already.
+        val body = if (Recordings.time(link) != null) listOf(text, link).filter { it.isNotEmpty() }.joinToString("\n") else "$time${if (text.isEmpty()) "" else ": $text"}\n$link"
         val existing = ownNote(link)
         val note = addToOwnNote(body)
         val card = Card.Added(UUID.randomUUID().toString(), note.id, note.title, body, createdNote = existing == null)
         edit(reply.id) {
             val said = it.text.removeSuffix(Agent.NOTHING_DONE).trim()
-            it.copy(text = if (text.isEmpty()) said else "$said\n\nThe ${thing(link)} is in \"${note.title}\".", cards = it.cards + card)
+            it.copy(text = if (text.isEmpty() || said == "The ${thing(link)} is saved.") said else "$said\n\nThe ${thing(link)} is in \"${note.title}\".", cards = it.cards + card)
         }
         refreshNotes()
     }
@@ -1776,6 +1804,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val ONLY_SOUND = "(voice recording)"
         const val ONLY_PHOTO = "(photo)"
         const val PHOTOS = "Photos"
+        const val PHOTO_NOTE = "photo_note"
         const val PHOTOS_ON_CPU = "photos_on_cpu"
         const val TRYING_PHOTO = "trying_photo"
 

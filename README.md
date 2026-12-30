@@ -177,6 +177,9 @@ Gemma writes names as it hears them, so one name can come out in several spellin
 
 Tap the camera in the input box to take a photo or choose one from the gallery, or share a picture to Notes Chat from another app. Then drag the corners to the part with the text. Gemma, the same model as for the chat, reads it on the phone.
 
+- *Photo note* keeps the picture as it is, with a caption if you like, in the note "Photos". Gemma does not see it, so nothing in it can become a reminder or a calendar entry. *Read text* is for the text in the picture.
+- Each photo in a note has the time when it was saved beside it, for example `![[Photo 2026-12-30 151200.jpg]] 30 Dec 2026, 3:12 pm`.
+- If the camera prints the date, the time or the name of the phone on the photo, those lines are left out of the text. That needs the time to be that of the photo and nothing else in the line, so dates on the paper stay.
 - The text goes to the input box. Nothing is saved until you have checked it and tapped Send, because a model can misread a letter or a digit. You can write above it where it should go, such as "add this to the shopping list:".
 - Hindi in Devanagari, Hindi in Latin letters and English all stay as they are written. Only Devanagari digits become ordinary ones, so that dates and phone numbers work.
 - The text is saved in the words that you sent. If the model wants to write it differently, the app saves your text instead, and lines that the model leaves out are added below.

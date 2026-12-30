@@ -57,7 +57,7 @@ import dev.noteschat.core.CropBox
 import dev.noteschat.core.PenStroke
 import kotlinx.coroutines.CancellationException
 
-/** Two steps: the user chooses the part of a photo to read and keep, and can then draw on that part with the S Pen. */
+/** Two steps: the user chooses the part of a photo to keep, and can then draw on that part with the S Pen. [onUse] also gets whether to read the text. */
 @Composable
 internal fun CropScreen(
     photo: Bitmap,
@@ -66,7 +66,7 @@ internal fun CropScreen(
     onDraw: (PenStroke) -> Unit,
     onUndo: () -> Unit,
     onTurn: () -> Unit,
-    onUse: (CropBox) -> Unit,
+    onUse: (CropBox, Boolean) -> Unit,
     onCancel: () -> Unit,
 ) {
     var box by remember(photo) { mutableStateOf(CropBox()) }
@@ -86,7 +86,7 @@ internal fun CropScreen(
     Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
         Column(Modifier.safeDrawingPadding().fillMaxSize()) {
             Text(
-                if (drawing) "Draw with the S Pen, if you like" else "Drag the corners to the text that you want",
+                if (drawing) "Draw with the S Pen, if you like" else "Drag the corners to the part that you want",
                 Modifier.fillMaxWidth().padding(16.dp),
                 style = MaterialTheme.typography.bodyLarge,
             )
@@ -99,7 +99,8 @@ internal fun CropScreen(
             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 if (drawing) {
                     TextButton(onClick = { drawing = false }) { Text("Back", color = Color.White) }
-                    Button(onClick = { onUse(box) }) { Text("Read text") }
+                    TextButton(onClick = { onUse(box, false) }) { Text("Photo note", color = Color.White) }
+                    Button(onClick = { onUse(box, true) }) { Text("Read text") }
                 } else {
                     TextButton(onClick = leave) { Text("Cancel", color = Color.White) }
                     TextButton(onClick = onTurn) { Text("Turn", color = Color.White) }

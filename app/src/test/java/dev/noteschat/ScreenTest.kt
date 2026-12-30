@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
@@ -697,7 +698,7 @@ class ScreenTest {
         controller.openPhoto(android.net.Uri.fromFile(file))
         compose.waitUntil(10_000) { controller.cropping.value != null || controller.voiceProblem.value != null }
         assertEquals(null, controller.voiceProblem.value)
-        waitFor("Drag the corners to the text that you want")
+        waitFor("Drag the corners to the part that you want")
         shot("27-crop")
         compose.onNodeWithText("Turn").performClick()
         compose.waitUntil(10_000) { controller.cropping.value!!.photo.width == 600 }
@@ -728,6 +729,35 @@ class ScreenTest {
         waitFor("The photo is saved.")
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Photo").fetchSemanticsNodes().isNotEmpty() }
         shot("29-photo-saved")
+    }
+
+    @Test fun `a photo note goes past the model, and has its time beside it`() {
+        val picture = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF6A8A4A.toInt()) }
+        val file = File(context.cacheDir, "shared.png").apply { outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        val controller = ChatController(context)
+        controller.pretend(ModelState.Failed("no model in a test"))
+        compose.setContent { NotesChatUi(controller) }
+        controller.openPhoto(android.net.Uri.fromFile(file))
+        waitFor("Drag the corners")
+        compose.onNodeWithText("Next").performClick()
+        shot("32-photo-note")
+        compose.onNodeWithText("Photo note").performClick()
+        waitFor("Write a caption if you like")
+        assertEquals(true, ChatController(context).photoNote.value) // After a restart.
+        compose.onNodeWithText("Caption").performTextInput("Parking tomorrow at 4 pm")
+        compose.waitForIdle()
+        shot("33-caption")
+        compose.onNodeWithContentDescription("Send").performClick()
+        waitFor("The photo is saved.")
+        compose.waitUntil(10_000) { !controller.busy.value }
+        val note = notes().all().single()
+        assertEquals("Photos", note.title)
+        assertTrue(note.body, note.body.matches(Regex("Parking tomorrow at 4 pm\n!\\[\\[Photo [\\d -]+\\.jpg]] \\d+ \\w{3} \\d{4}, \\d+:\\d\\d [ap]m")))
+        assertEquals(false, controller.photoNote.value)
+        val reply = controller.messages.value.last()
+        assertEquals("The photo is saved.", reply.text)
+        controller.undo(reply.id, reply.cards.single().id)
+        compose.waitUntil(10_000) { notes().all().isEmpty() }
     }
 
     @Test fun `a photo is first cropped with a finger and then drawn on with the pen`() {

@@ -113,6 +113,7 @@ fun NoteScreen(note: Note, onBack: () -> Unit) {
                 val words = Recordings.describe(part, "")
                 if (words.isNotEmpty()) SelectionContainer { Text(words, style = MaterialTheme.typography.bodyLarge) }
                 Recordings.names(part).forEach { LinkedRecording(it) }
+                Recordings.time(part)?.let { Text(it, Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
             }
             Spacer(Modifier.height(32.dp))
         }

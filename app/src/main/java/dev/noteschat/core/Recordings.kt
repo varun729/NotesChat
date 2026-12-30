@@ -63,7 +63,7 @@ class Recordings private constructor(private val sounds: File, private val photo
         const val MAX_SECONDS = 30
         private val time = DateTimeFormatter.ofPattern("yyyy-MM-dd HHmmss")
         private const val STAMP = "\\d{4}-\\d{2}-\\d{2} \\d{6}(?: \\d+)?"
-        private val link = Regex("!\\[\\[(Voice $STAMP\\.wav|Photo $STAMP\\.jpg)]]")
+        private val link = Regex("!\\[\\[(Voice $STAMP\\.wav|Photo $STAMP\\.jpg)]](?: (\\d{1,2} \\w{3} \\d{4}, \\d{1,2}:\\d{2} [ap]m))?")
 
         fun fileName(now: LocalDateTime) = "Voice ${now.format(time)}.wav"
 
@@ -76,7 +76,13 @@ class Recordings private constructor(private val sounds: File, private val photo
 
         fun names(text: String): List<String> = link.findAll(text).map { it.groupValues[1] }.toList()
 
-        /** The text with something else in place of each link. */
+        /** The link of a photo with the time when it was saved, which Obsidian shows beside it. */
+        fun withTime(link: String, at: LocalDateTime) = "$link ${Created.describe(at)}"
+
+        /** The time beside the link in [line], if there is one. */
+        fun time(line: String): String? = link.find(line)?.groupValues?.get(2)?.ifEmpty { null }
+
+        /** The text with something else in place of each link and its time, which is of no use to the model. */
         fun describe(text: String, words: String? = null): String =
             link.replace(text) { words ?: if (isPhoto(it.groupValues[1])) "(photo)" else "(voice recording)" }
 

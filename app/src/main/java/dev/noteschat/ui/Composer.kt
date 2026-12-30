@@ -60,6 +60,7 @@ internal fun Composer(ready: Boolean, loading: Boolean, busy: Boolean, controlle
     val transcript by controller.transcript.collectAsState()
     val keep by controller.keepRecording.collectAsState()
     val recording by controller.recording.collectAsState()
+    val photoNote by controller.photoNote.collectAsState()
     val problem by controller.voiceProblem.collectAsState()
     val askMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) controller.listen() else controller.microphoneRefused()
@@ -112,6 +113,7 @@ internal fun Composer(ready: Boolean, loading: Boolean, busy: Boolean, controlle
         },
         onChoosePhoto = { choosePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         onReadPhoto = controller::readPhoto,
+        photoNote = photoNote,
     )
 }
 
@@ -140,6 +142,7 @@ internal fun InputBar(
     onChoosePhoto: () -> Unit = {},
     onReadPhoto: () -> Unit = {},
     loading: Boolean = false,
+    photoNote: Boolean = false,
 ) {
     val isPhoto = recording != null && Recordings.isPhoto(recording.name)
     var choose by remember { mutableStateOf(false) }
@@ -162,7 +165,9 @@ internal fun InputBar(
         }
     }
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 4.dp)) {
+        val plain = isPhoto && photoNote
         val note = when {
+            plain && problem == null -> "A photo note. Write a caption if you like, then send."
             text.isBlank() || !spoken && !read -> problem
             spoken && read -> "Written from speech and read from a photo. Check it, above all the numbers, and fix any mistakes. Then send."
             read -> "Read from a photo. Check it, above all the numbers, and fix any mistakes. Then send."
@@ -172,7 +177,7 @@ internal fun InputBar(
             Text(
                 note,
                 Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-                color = if (spoken || read) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                color = if (spoken || read || plain && problem == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -223,7 +228,7 @@ internal fun InputBar(
                         }
                     },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Write, ask or speak") },
+                    placeholder = { Text(if (plain) "Caption" else "Write, ask or speak") },
                     trailingIcon = {
                         Row {
                             Box {
@@ -254,7 +259,7 @@ internal fun InputBar(
                             spoken = false
                             read = false
                         },
-                        enabled = if (text.isBlank()) recording != null else ready,
+                        enabled = if (text.isBlank() || plain) recording != null else ready,
                         modifier = Modifier.padding(bottom = 4.dp),
                     ) {
                         Icon(painterResource(R.drawable.ic_send), contentDescription = "Send")
