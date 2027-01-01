@@ -388,6 +388,7 @@ class ScreenTest {
         compose.setContent { NotesChatUi(controller) }
         waitFor("Download model")
         compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Model: Gemma 4 E4B").performClick()
         waitFor("By NVIDIA, experimental")
         compose.onNodeWithText("Nemotron 3.5 Bolt E4B").performClick()
@@ -1146,6 +1147,21 @@ class ScreenTest {
         compose.setContent { NotesChatUi(controller) }
         compose.onNodeWithContentDescription("More").performClick()
         waitFor("Consolidate notes")
+        assertEquals(0, compose.onAllNodesWithText("Logs").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Settings").performClick()
+        for (name in listOf("Instructions", "Family and Friends", "Obsidian vault", "Model: Gemma 4 E4B", "Backup and Restore", "Logs", "YouTube Music (test)")) compose.onNodeWithText(name).assertExists()
+        shot("50-settings")
+        for ((name, shows) in listOf("Obsidian vault" to "Close", "Backup and Restore" to "For a new phone. The file", "Logs" to "Delete logs")) {
+            compose.onNodeWithText(name).performClick()
+            waitFor(shows)
+            compose.onNodeWithText("Close").performClick()
+        }
+        // Back from a page of the settings leads to the settings, and from there to the chat.
+        compose.onNodeWithText("Instructions").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Family and Friends").assertExists()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("More").assertExists()
     }
 
     @Test fun `only the first load is called a preparation`() {
@@ -1339,7 +1355,8 @@ class ScreenTest {
         controller.saveInstructions("Homework of Ishaan goes in School")
         compose.setContent { NotesChatUi(controller) }
         compose.onNodeWithContentDescription("More").performClick()
-        compose.onNodeWithText("Names for speech").performClick()
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Family and Friends").performClick()
         compose.onNodeWithText("Family, friends, places").performTextReplacement("Kavya\nAyush")
         shot("14-names")
         compose.onNodeWithText("Save").performClick()

@@ -94,9 +94,8 @@ fun ChatScreen(
     controller: ChatController,
     noteCount: Int,
     onNotes: () -> Unit,
-    onInstructions: () -> Unit,
-    onNames: () -> Unit,
     onTutorial: () -> Unit,
+    onSettings: () -> Unit,
     onOpenNote: (Long) -> Unit,
 ) {
     val model by controller.model.collectAsState()
@@ -107,28 +106,18 @@ fun ChatScreen(
     var menu by remember { mutableStateOf(false) }
     var askClear by remember { mutableStateOf(false) }
     val vaultOpen by controller.vaultOpen.collectAsState()
-    val which by controller.which.collectAsState()
     val notice by controller.modelNotice.collectAsState()
-    var showModel by rememberSaveable { mutableStateOf(false) }
-    if (showModel) ModelDialog(controller) { showModel = false }
     var showCalendar by rememberSaveable { mutableStateOf(false) }
     val askCalendar by controller.askCalendar.collectAsState()
     if (showCalendar || askCalendar) CalendarDialog(controller) {
         showCalendar = false
         controller.calendarAsked()
     }
-    var showYouTube by rememberSaveable { mutableStateOf(false) }
-    if (showYouTube) YouTubeDialog { showYouTube = false }
-    var showLogs by rememberSaveable { mutableStateOf(false) }
-    if (showLogs) LogsDialog(controller) { showLogs = false }
-    var showBackup by rememberSaveable { mutableStateOf(false) }
-    if (showBackup) BackupDialog(controller) { showBackup = false }
     var showBackground by rememberSaveable { mutableStateOf(false) }
     if (showBackground) BackgroundDialog {
         showBackground = false
         controller.dismissBackgroundHint()
     }
-    var showVault by remember { mutableStateOf(false) }
     val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {} // The app works the same without it.
     LaunchedEffect(model is ModelState.Ready) {
         if (model is ModelState.Ready && controller.asksToNotify()) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -154,20 +143,6 @@ fun ChatScreen(
                                 onTutorial()
                             },
                         )
-                        DropdownMenuItem(
-                            text = { Text("Instructions") },
-                            onClick = {
-                                menu = false
-                                onInstructions()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Names for speech") },
-                            onClick = {
-                                menu = false
-                                onNames()
-                            },
-                        )
                         if (similar is ModelState.Missing) DropdownMenuItem(
                             text = { Text("Spot similar notes (165 MB)") },
                             onClick = {
@@ -184,35 +159,11 @@ fun ChatScreen(
                             enabled = model !is ModelState.Failed && model !is ModelState.Missing && model !is ModelState.Downloading && vaultOpen && !busy,
                         )
                         DropdownMenuItem(
-                            text = { Text("Obsidian vault") },
-                            enabled = !busy,
-                            onClick = {
-                                menu = false
-                                showVault = true
-                            },
-                        )
-                        DropdownMenuItem(
                             text = { Text("Calendar and reminders") },
                             enabled = !busy,
                             onClick = {
                                 menu = false
                                 showCalendar = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Model: ${which.title}") },
-                            enabled = !busy,
-                            onClick = {
-                                menu = false
-                                showModel = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Back up and restore") },
-                            enabled = !busy,
-                            onClick = {
-                                menu = false
-                                showBackup = true
                             },
                         )
                         if (Phone.isXiaomi) DropdownMenuItem(
@@ -223,25 +174,18 @@ fun ChatScreen(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("YouTube Music (test)") },
-                            onClick = {
-                                menu = false
-                                showYouTube = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Logs") },
-                            onClick = {
-                                menu = false
-                                showLogs = true
-                            },
-                        )
-                        DropdownMenuItem(
                             text = { Text("Clear chat") },
                             enabled = messages.isNotEmpty() && !busy,
                             onClick = {
                                 menu = false
                                 askClear = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Settings") },
+                            onClick = {
+                                menu = false
+                                onSettings()
                             },
                         )
                     }
@@ -269,7 +213,6 @@ fun ChatScreen(
         }
     }
 
-    if (showVault) VaultDialog(controller, onClose = { showVault = false })
     if (askClear) {
         AlertDialog(
             onDismissRequest = { askClear = false },

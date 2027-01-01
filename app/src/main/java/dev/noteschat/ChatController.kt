@@ -814,7 +814,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             0 -> ""
             1 -> " 1 instruction had no room and was left out."
             else -> " $left instructions had no room and were left out."
-        } + if (_vault.value == null) " Next, choose your vault and connect your calendar in the menu." else ""
+        } + if (_vault.value == null) " Next, choose your vault in Settings and connect your calendar in the menu." else ""
     }
 
     private val _backgroundHint = MutableStateFlow(Phone.isXiaomi && settings.getBoolean(BACKGROUND_HINT, true))
@@ -880,7 +880,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     /** Records and writes down speech. The result only goes to the input box, where the user checks and sends it. */
     fun listen() {
         if (!_which.value.hears && !isDownloaded(LocalModel.GEMMA)) {
-            _voiceProblem.value = "${_which.value.title} can't hear. Speech needs ${LocalModel.GEMMA.title}, which is not on this phone. Choose it under Model in the menu to download it."
+            _voiceProblem.value = "${_which.value.title} can't hear. Speech needs ${LocalModel.GEMMA.title}, which is not on this phone. Choose it in Settings, under Model, to download it."
             return
         }
         if (_model.value is ModelState.Failed || !_busy.compareAndSet(false, true)) return

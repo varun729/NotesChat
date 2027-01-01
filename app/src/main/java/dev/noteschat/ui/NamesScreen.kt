@@ -44,7 +44,7 @@ internal fun NamesScreen(saved: String, found: List<String>, onSave: (String) ->
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Names") },
+                title = { Text("Family and Friends") },
                 navigationIcon = { BackButton(leave) },
                 actions = {
                     TextButton(

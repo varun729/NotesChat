@@ -48,10 +48,10 @@ internal fun BackupDialog(controller: ChatController, onClose: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Back up and restore") },
+        title = { Text("Backup and Restore") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("For a new phone. The file holds your instructions, the names for speech, and the settings. It does not hold the chat.")
+                Text("For a new phone. The file holds your instructions, the names of family and friends, and the settings. It does not hold the chat.")
                 Text(
                     if (vault != null) "Your notes, photos and recordings are in your Obsidian vault. Copy that folder to the new phone yourself."
                     else "Your notes are not in the file. Choose an Obsidian vault first, so that you can copy them to the new phone as a folder.",

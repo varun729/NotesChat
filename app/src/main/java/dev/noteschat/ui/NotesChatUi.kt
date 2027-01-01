@@ -61,6 +61,7 @@ fun NotesChatUi(controller: ChatController) {
         var openNote by rememberSaveable { mutableStateOf<Long?>(null) }
         var showInstructions by rememberSaveable { mutableStateOf(false) }
         var showNames by rememberSaveable { mutableStateOf(false) }
+        var showSettings by rememberSaveable { mutableStateOf(false) }
         var showTutorial by rememberSaveable { mutableStateOf(false) }
         val firstUse by controller.tutorial.collectAsState()
         val names by controller.names.collectAsState()
@@ -99,10 +100,17 @@ fun NotesChatUi(controller: ChatController) {
                     canReorganise = (model is ModelState.Ready || model is ModelState.Loading) && !busy,
                     onReorganise = {
                         showInstructions = false
+                        showSettings = false // The answer comes in the chat.
                         controller.reorganiseInstructions()
                     },
                     onSave = controller::saveInstructions,
                     onBack = { showInstructions = false },
+                )
+                showSettings -> SettingsScreen(
+                    controller,
+                    onInstructions = { showInstructions = true },
+                    onNames = { showNames = true },
+                    onBack = { showSettings = false },
                 )
                 note != null -> NoteScreen(note, onBack = { openNote = null })
                 showNotes -> NotesScreen(
@@ -115,9 +123,8 @@ fun NotesChatUi(controller: ChatController) {
                     controller = controller,
                     noteCount = notes.size,
                     onNotes = { showNotes = true },
-                    onInstructions = { showInstructions = true },
-                    onNames = { showNames = true },
                     onTutorial = { showTutorial = true },
+                    onSettings = { showSettings = true },
                     onOpenNote = { id ->
                         if (id == WithInstructions.ID) showInstructions = true
                         else if (notes.any { it.id == id }) openNote = id

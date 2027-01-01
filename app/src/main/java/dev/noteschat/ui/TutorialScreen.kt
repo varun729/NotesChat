@@ -69,7 +69,7 @@ internal val TUTORIAL = listOf(
             Example("Microphone", "Your words appear in the input box", tap = true),
             Example("Keep the recording", "Also keeps the sound in the note, up to 30 seconds", tap = true),
         ),
-        "If a name comes out wrong, add it in the menu under Names for speech.",
+        "If a name comes out wrong, add it in Settings under Family and Friends.",
     ),
     TutorialPage(
         "Use photos",
@@ -98,16 +98,16 @@ internal val TUTORIAL = listOf(
             Example("From now on, put all my todos in one note", "A rule for every later message"),
             Example("Consolidate all my notes", "Suggests which notes to join, and waits for you"),
         ),
-        "You can read and edit your rules in the menu under Instructions.",
+        "You can read and edit your rules in Settings under Instructions.",
     ),
     TutorialPage(
         "Your notes stay yours",
         "The AI runs on this phone, and your notes are not sent to any AI service. Nothing is changed or deleted without your yes.",
         listOf(
             Example("Obsidian vault", "Keeps your notes as files that Obsidian opens", tap = true),
-            Example("Back up and restore", "Takes your rules and settings to a new phone", tap = true),
+            Example("Backup and Restore", "Takes your rules and settings to a new phone", tap = true),
         ),
-        "Both are in the menu, and so is this tutorial. If the app has no model yet, it downloads one next: 3.7 GB, only once.",
+        "Both are in Settings. This tutorial is in the menu. If the app has no model yet, it downloads one next: 3.7 GB, only once.",
     ),
 )
 

@@ -10,8 +10,8 @@ A chat interface to your notes, with a language model running on the phone: Gemm
 - **Calendar and reminders:** once connected, "dentist on Tuesday at 4" or "remind me tomorrow at 11 to call the bank" goes in a note and in your calendar, which your calendar app shows and alerts for.
 - **Speech:** tap the microphone and talk in Hindi, English or a mix, for up to three minutes. The words appear in the input box in Roman letters. Nothing is used until you have checked them and tapped Send.
 - **Voice recordings:** while listening, turn on *Keep the recording, up to 30 seconds*. The sound is stored with the note you send and can be played from it.
-- **Instructions:** say something like "from now on, all my todo tasks should go in one note", or open *Instructions* in the menu. They apply to every later message. "Add a rule: ..." only ever adds below the others. "Reorganise my rules into one paragraph" suggests a new wording, which replaces the old one once you confirm it.
-- **Obsidian:** pick a vault under *Obsidian vault* in the menu, and the notes are the Markdown files in it. Until then they are kept in the app.
+- **Instructions:** say something like "from now on, all my todo tasks should go in one note", or open *Instructions* in Settings. They apply to every later message. "Add a rule: ..." only ever adds below the others. "Reorganise my rules into one paragraph" suggests a new wording, which replaces the old one once you confirm it.
+- **Obsidian:** pick a vault under *Obsidian vault* in Settings, and the notes are the Markdown files in it. Until then they are kept in the app.
 
 ## Install
 
@@ -128,11 +128,11 @@ A dotted line in the chat marks where each new task starts. It appears when you 
 
 ## YouTube Music (test)
 
-A first step only: *YouTube Music (test)* in the menu signs in with Google and lists your playlists through the official YouTube Data API. The permission it asks for (`youtube.readonly`) can't change anything. The app does not store or log the sign-in. It needs a Google Cloud project with that API switched on, and an Android OAuth client for the package name and signing key shown there. A fork needs its own.
+A first step only: *YouTube Music (test)* in Settings signs in with Google and lists your playlists through the official YouTube Data API. The permission it asks for (`youtube.readonly`) can't change anything. The app does not store or log the sign-in. It needs a Google Cloud project with that API switched on, and an Android OAuth client for the package name and signing key shown there. A fork needs its own.
 
 ## Logs
 
-The app logs what it does: each message, what the model asked for and got, errors, and why Android last ended the app. The newest 100 MB stay in the app's own storage. They are not backed up, and uninstalling the app deletes them. *Logs* in the menu saves a copy as a zip file or deletes them. They contain your messages and parts of your notes and calendar, and the app sends them nowhere.
+The app logs what it does: each message, what the model asked for and got, errors, and why Android last ended the app. The newest 100 MB stay in the app's own storage. They are not backed up, and uninstalling the app deletes them. *Logs* in Settings saves a copy as a zip file or deletes them. They contain your messages and parts of your notes and calendar, and the app sends them nowhere.
 
 ## Consolidating notes
 
@@ -170,7 +170,7 @@ Do not put an example sentence in the transcription prompt. With one, the model 
 
 ### Names
 
-Gemma writes names as it hears them, so one name can come out in several spellings. *Names for speech* in the menu holds the right ones. They are kept in the app's own storage, like the instructions. Capitalised words in the instructions, and in notes whose title mentions family, names, people, contacts or friends, are used too.
+Gemma writes names as it hears them, so one name can come out in several spellings. *Family and Friends* in Settings holds the right ones. They are kept in the app's own storage, like the instructions. Capitalised words in the instructions, and in notes whose title mentions family, names, people, contacts or friends, are used too.
 
 `core/Names.kt` does two things with them: the request to write down speech lists the names, and afterwards a capitalised word that sounds the same as a name ("Ishan") gets its spelling ("Ishaan"). As with all speech, the user checks the text before it is sent.
 
@@ -208,7 +208,7 @@ Once a vault is picked, all notes and recordings go into it and nowhere else. If
 
 Notes from before a vault was picked are still in the app at that point. A line above the message box says how many there are, with *Move to vault*, and *Consolidate notes* moves them too. A note leaves the app only after it is in the vault.
 
-The app always stores the instructions, the names for speech, the settings, the models, and the chat. The chat can repeat lines from notes until you clear it.
+The app always stores the instructions, the names of family and friends, the settings, the models, and the chat. The chat can repeat lines from notes until you clear it.
 
 `core/VaultNotes.kt` works on the vault's `.md` files. File names are titles, new notes go in the vault's top folder, and deleted notes move to its `.trash` folder. Front matter, line endings and the final newline are kept. A file that changed in Obsidian after a change was suggested is left alone.
 
@@ -219,7 +219,7 @@ The app always stores the instructions, the names for speech, the settings, the 
 
 ## Moving to another phone
 
-*Back up and restore* in the menu saves the instructions, the names for speech and the settings to one file. On the new phone, the same dialog shows what a file holds and adds what is missing after you confirm. It never removes anything. Notes, photos and recordings are in the vault, which you copy as a folder. The calendar comes back with the Google account. The chat and the model are not moved.
+*Backup and Restore* in Settings saves the instructions, the names of family and friends and the settings to one file. On the new phone, the same dialog shows what a file holds and adds what is missing after you confirm. It never removes anything. Notes, photos and recordings are in the vault, which you copy as a folder. The calendar comes back with the Google account. The chat and the model are not moved.
 
 Xiaomi phones close apps in the background. There, the app shows once which two settings prevent that, and *Keep the app running* in the menu shows it again.
 
@@ -240,7 +240,7 @@ See `llm/GemmaEngine.kt`.
 
 LiteRT-LM calculates with 16-bit numbers on the GPU. With Gemma 4, digits then come out wrong once a chat has more than about 2,048 tokens ([4001](https://github.com/google-ai-edge/LiteRT-LM/issues/4001), [4749](https://github.com/google-ai-edge/LiteRT-LM/issues/4749)). A Galaxy S23 Ultra wrote the year 2026 as "206" and 8 pm as "208:000". A CPU does not show this, so the benchmarks here don't either. The app does three things about it:
 
-- It loads Gemma with 32-bit numbers, which needs about 1.7 GB more memory. If that fails, or the app runs out of memory while it is on, it goes back to 16 bits and tells you. *Exact numbers* under *Model* in the menu switches this.
+- It loads Gemma with 32-bit numbers, which needs about 1.7 GB more memory. If that fails, or the app runs out of memory while it is on, it goes back to 16 bits and tells you. *Exact numbers* under *Model* in Settings switches this.
 - Dates and times come from short questions, far below that limit.
 - `core/Numbers` compares every number that goes into a note with the user's message. A line with another number is replaced by the user's own words. If an answer has a number that is not in the notes, the lines from the notes follow it.
 
@@ -248,13 +248,13 @@ While the model is in memory or a message is answered, a foreground service (`Mo
 
 ### Reasoning
 
-Under *Model* in the menu, *Reasoning* is on at first. The model then thinks before it handles a message, up to 400 tokens with Gemma and 150 with Bolt. The decision about the kind of message gets no more than one token of thought. In LiteRT-LM 0.21.0, thinking can't be switched off for a single message (0 is ignored), but a limit of 1 token works.
+Under *Model* in Settings, *Reasoning* is on at first. The model then thinks before it handles a message, up to 400 tokens with Gemma and 150 with Bolt. The decision about the kind of message gets no more than one token of thought. In LiteRT-LM 0.21.0, thinking can't be switched off for a single message (0 is ignored), but a limit of 1 token works.
 
 If the model calls no tool for a message that needs one, it is asked once more. If still nothing happened, the app says so, whatever the model claims. If the model fails while saving, the app saves the text as it is.
 
 ### Models compared
 
-*Model* in the menu switches to Nemotron 3.5 Bolt E4B, which is Gemma 4 E4B trained further by NVIDIA. The published LiteRT-LM file has a context of 2,048 tokens, half of what Gemma uses here, no audio encoder and no drafter. So it gets a shorter prompt and shorter excerpts of notes, and starts afresh with each message. For speech, the app loads Gemma and then goes back. If the app crashes while Bolt is loading or answering, it starts with Gemma the next time.
+*Model* in Settings switches to Nemotron 3.5 Bolt E4B, which is Gemma 4 E4B trained further by NVIDIA. The published LiteRT-LM file has a context of 2,048 tokens, half of what Gemma uses here, no audio encoder and no drafter. So it gets a shorter prompt and shorter excerpts of notes, and starts afresh with each message. For speech, the app loads Gemma and then goes back. If the app crashes while Bolt is loading or answering, it starts with Gemma the next time.
 
 Whole requests, from the message to the resulting cards and answer (`scripts/bench`: 54 requests in English and Hinglish, December 2026, two CPU cores, one run each):
 
