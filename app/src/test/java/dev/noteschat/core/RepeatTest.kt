@@ -74,6 +74,7 @@ class RepeatTest {
         }
         for (allDay in listOf(true, false)) Repeat(Repeat.Unit.DAY, until = LocalDate.of(2027, 1, 5)).let { assertEquals(it, Repeat.parse(it.rule(allDay))) }
         assertEquals(Repeat(Repeat.Unit.WEEK, 1, listOf(MONDAY)), Repeat.parse("FREQ=WEEKLY;WKST=SU;BYDAY=MO"))
+        assertEquals("every Friday", Repeat.parse("FREQ=WEEKLY")!!.words(today))
         for (other in listOf("FREQ=MONTHLY;BYDAY=1MO", "FREQ=DAILY;COUNT=5", "FREQ=HOURLY", "nonsense")) assertNull(other, Repeat.parse(other))
     }
 

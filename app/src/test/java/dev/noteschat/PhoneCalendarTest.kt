@@ -122,7 +122,7 @@ class PhoneCalendarTest {
         for ((id, title) in listOf(2 to "Review", 3 to "Secret")) {
             provider.db.execSQL("INSERT INTO raw (calendar_id, title, dtstart, dtend, allDay) VALUES (?, ?, ?, ?, 0)", arrayOf<Any>(id, title, ms, ms + 1_800_000))
         }
-        provider.db.execSQL("INSERT INTO raw (calendar_id, title, dtstart, dtend, allDay, rrule) VALUES (5, 'Piano', ?, ?, 0, 'FREQ=WEEKLY')", arrayOf<Any>(ms, ms + 1_800_000))
+        provider.db.execSQL("INSERT INTO raw (calendar_id, title, dtstart, dtend, allDay, rrule) VALUES (5, 'Piano', ?, ?, 0, 'FREQ=MONTHLY;BYDAY=1TU')", arrayOf<Any>(ms, ms + 1_800_000))
         val found = phone.between(at, at.plusHours(1))
         assertEquals(setOf("Review", "Piano"), found.map { it.title }.toSet())
         val review = found.first { it.title == "Review" }

@@ -25,7 +25,7 @@ data class Repeat(
 
     /** For the user, such as "every Tuesday and Thursday". [start] is the first time. */
     fun words(start: LocalDate): String {
-        val names = days.sorted().map { it.name.lowercase().replaceFirstChar(Char::uppercase) }
+        val names = days.ifEmpty { listOf(start.dayOfWeek) }.sorted().map { it.name.lowercase().replaceFirstChar(Char::uppercase) }
         val list = if (names.size > 1) "${names.dropLast(1).joinToString()} and ${names.last()}" else names.joinToString()
         val often = if (every == 1) "every ${unit.word}" else "every $every ${unit.word}s"
         return when (unit) {
@@ -43,7 +43,7 @@ data class Repeat(
 
     fun fits(day: LocalDate, start: LocalDate): Boolean = when (unit) {
         Unit.DAY -> true
-        Unit.WEEK -> day.dayOfWeek in days
+        Unit.WEEK -> day.dayOfWeek in days.ifEmpty { listOf(start.dayOfWeek) }
         Unit.MONTH -> day.dayOfMonth == (dayOfMonth ?: start.dayOfMonth)
         Unit.YEAR -> day.month == start.month && day.dayOfMonth == start.dayOfMonth
     }
