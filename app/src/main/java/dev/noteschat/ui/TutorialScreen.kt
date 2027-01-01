@@ -45,7 +45,7 @@ internal class TutorialPage(val title: String, val text: String, val examples: L
 internal val TUTORIAL = listOf(
     TutorialPage(
         "Write it down",
-        "Type anything, in English, Hindi or a mix. It goes in the right note by itself, and each new note gets its date.",
+        "Type anything, in English, Hindi or a mix. It goes in the right note by itself, and each new note gets its date and time.",
         listOf(
             Example("Milk aur eggs lana hai", "Added to your shopping list"),
             Example("Wifi router is model AX55", "Saved in a matching note, or a new one"),
