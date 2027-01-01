@@ -141,19 +141,89 @@ class ScreenTest {
         val provider = org.robolectric.Robolectric.buildContentProvider(FakeCalendarProvider::class.java).create("com.android.calendar").get()
         val controller = ChatController(context)
         compose.setContent { AppTheme { CalendarDialog(controller) {} } }
-        waitFor("adds only to one named Notes Chat")
+        waitFor("switch it on in the list of calendars")
         shot("18-calendar")
         controller.useCalendar(true)
         compose.waitUntil(10_000) { controller.calendar.value == CalendarState.NotAllowed }
         org.robolectric.Shadows.shadowOf(context as android.app.Application).grantPermissions(*dev.noteschat.data.PhoneCalendar.PERMISSIONS.toTypedArray())
         controller.checkCalendar()
-        waitFor("There is no calendar named Notes Chat")
+        waitFor("is not open on this phone yet")
         shot("19-missing")
         provider.calendar(5, "Notes Chat", "me@example.com", "com.google")
         compose.onNodeWithText("Look again").performScrollTo().performClick()
         waitFor("Connected to Notes Chat in me@example.com")
         controller.useCalendar(false)
-        waitFor("adds only to one named")
+        waitFor("switch it on in the list of calendars")
+    }
+
+    @Test fun `an entry waits until the calendar is open, and then a message makes it`() {
+        val provider = org.robolectric.Robolectric.buildContentProvider(FakeCalendarProvider::class.java).create("com.android.calendar").get()
+        provider.calendar(5, "Notes Chat", "me@example.com", "com.google", visible = 0)
+        org.robolectric.Shadows.shadowOf(context as android.app.Application).grantPermissions(*dev.noteschat.data.PhoneCalendar.PERMISSIONS.toTypedArray())
+        val phone = dev.noteschat.data.PhoneCalendar(context)
+        val at = java.time.LocalDate.now().plusDays(3).atTime(16, 0)
+        val wanted = dev.noteschat.core.Entry(0, "Dentist", at, at.plusHours(1), alertMinutes = 30)
+        assertNull(phone.add(wanted)) // It is switched off.
+        val db = NotesDb(context)
+        val note = notes().create("Reminders", "Dentist at 4")
+        val waiting = Card.Unscheduled("w", wanted, note.id, note.title, "Dentist at 4", "Dentist at 4")
+        assertEquals(waiting, dev.noteschat.data.CardJson.decode(dev.noteschat.data.CardJson.encode(listOf(waiting))).single())
+        db.updateMessage(db.insertMessage(false, dev.noteschat.core.Agent.NOT_OPEN).copy(cards = listOf(Card.Added("a", note.id, note.title, "Dentist at 4", createdNote = true), waiting)))
+        val controller = ChatController(context)
+        controller.useCalendar(true)
+        controller.pretend(ModelState.Failed("no model in a test"))
+        compose.setContent { AppTheme {
+            val messages by controller.messages.collectAsState()
+            Messages(messages, false, controller, {}, Modifier.fillMaxSize())
+        } }
+        waitFor("Not in your calendar yet")
+        waitFor("First open the calendar")
+        shot("37-waiting")
+        compose.onNodeWithText("Open calendar app").performClick()
+        val opened = org.robolectric.Shadows.shadowOf(context as android.app.Application).nextStartedActivity
+        assertTrue("${opened.data}", "${opened.data}".startsWith("content://com.android.calendar/time/") && opened.`package` == null)
+        controller.send("add it to my calendar now")
+        waitFor("is still not open in your calendar app")
+        compose.waitUntil(10_000) { !controller.busy.value && controller.askCalendar.value }
+        assertEquals("Dentist at 4", notes().all().single().body)
+        // The user switches it on, and asks again.
+        provider.db.execSQL("UPDATE calendars SET visible = 1")
+        controller.send("create the calendar entry that failed earlier")
+        waitFor("Added to your calendar: Dentist")
+        compose.waitUntil(10_000) { !controller.busy.value }
+        val entry = phone.between(at, at.plusMinutes(1)).single()
+        assertTrue(dev.noteschat.core.EventLine.hasEntry(notes().all().single().body))
+        waitFor("New note: Reminders, and in your calendar")
+        // One Undo takes back both.
+        val first = controller.messages.value.first()
+        assertEquals(1, first.cards.size)
+        controller.undo(first.id, "a")
+        compose.waitUntil(10_000) { notes().all().isEmpty() }
+        assertNull(phone.get(entry.id))
+    }
+
+    @Test fun `the first use asks for the calendar once`() {
+        val provider = org.robolectric.Robolectric.buildContentProvider(FakeCalendarProvider::class.java).create("com.android.calendar").get()
+        val controller = ChatController(context)
+        controller.pretend(ModelState.Failed("no model in a test"))
+        controller.onForeground()
+        compose.waitUntil(10_000) { controller.askCalendar.value }
+        controller.calendarAsked()
+        ChatController(context).let { again ->
+            again.onForeground()
+            Thread.sleep(500)
+            assertEquals(false, again.askCalendar.value)
+        }
+        // Someone who has connected it already is not asked.
+        context.getSharedPreferences("notes", android.content.Context.MODE_PRIVATE).edit().remove("calendar_asked").putBoolean("calendar", true).commit()
+        provider.calendar(5, "Notes Chat", "me@example.com", "com.google")
+        org.robolectric.Shadows.shadowOf(context as android.app.Application).grantPermissions(*dev.noteschat.data.PhoneCalendar.PERMISSIONS.toTypedArray())
+        ChatController(context).let { connected ->
+            connected.onForeground()
+            compose.waitUntil(10_000) { connected.calendar.value.open }
+            Thread.sleep(300)
+            assertEquals(false, connected.askCalendar.value)
+        }
     }
 
     @Test fun `cards show the calendar entry, and undo and delete reach the calendar`() {

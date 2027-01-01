@@ -71,6 +71,40 @@ class AgendaTest {
         assertTrue(links.map.isEmpty())
     }
 
+    @Test fun `while the calendar is not open, the entry waits, and is made later without the model`() = runBlocking {
+        agenda.open = false
+        val call = ModelReply("", listOf(ToolRequest("save_event", mapOf("text" to "Dentist tomorrow at 4", "title" to "Dentist", "date" to "2026-12-26", "time" to "16:00"))))
+        val answer = Agent(ScriptedModel(call, ModelReply("Saved in your calendar.", emptyList())), WithInstructions(notes, object : InstructionStore { override var text = "" }), agenda = agenda, links = links) { "save" }
+            .run("Dentist tomorrow at 4", now, emptyList(), emptyList(), { "c" }, onCard = { cards += it }, onText = {})
+        assertEquals(Agent.NOT_OPEN, answer)
+        val card = cards.filterIsInstance<Card.Unscheduled>().single()
+        assertEquals("Dentist" to LocalDateTime.of(2026, 12, 26, 16, 0), card.entry.title to card.entry.start)
+        assertEquals(card.line, notes.all().single().body)
+        assertTrue(agenda.map.isEmpty())
+        val applier = ChangeApplier(WithInstructions(notes, object : InstructionStore { override var text = "" }), agenda, links)
+        assertEquals(null, applier.schedule(card, now)) // Still not open.
+        agenda.open = true
+        val done = applier.schedule(card, now)!!
+        assertEquals("Dentist tomorrow at 4 (Sat 26 Dec 2026, 4:00 pm, calendar entry created)", notes.all().single().body)
+        assertEquals(done.line, notes.all().single().body)
+        assertEquals(30, agenda.map.values.single().alertMinutes)
+        assertEquals(done.entry.id, links.map.keys.single())
+        // A second time, for example after it was added in the calendar app, makes no second entry.
+        applier.schedule(card, now)
+        assertEquals(1, agenda.map.size)
+    }
+
+    @Test fun `asking for the waiting entries is told from new messages`() {
+        fun card(id: String, title: String) = Card.Unscheduled(id, Entry(0, title, now.plusDays(1), now.plusDays(1).plusHours(1)), 1, "Reminders", title, title)
+        val waiting = listOf(card("1", "Dentist"), card("2", "Call the bank"))
+        fun asked(text: String) = Waiting.asked(text, waiting)?.map { it.id }
+        for (text in listOf("Add it to my calendar now", "create the calendar entry that failed earlier", "calendar entry bana do", "ab calendar mein daal do", "Please create the reminder now")) assertEquals(text, listOf("2"), asked(text))
+        for (text in listOf("add them all to the calendar", "create the calendar entries", "I have opened the calendar", "calendar khol diya")) assertEquals(text, listOf("1", "2"), asked(text))
+        assertEquals(listOf("1"), asked("add the dentist to my calendar"))
+        for (text in listOf("add milk to the shopping list", "remind me tomorrow at 5 to call mummy", "add haircut to my calendar", "add dentist to the calendar on Friday", "what is in my calendar?", "add a reminder at 6 pm")) assertEquals(text, null, asked(text))
+        assertEquals(null, Waiting.asked("add it to my calendar", emptyList()))
+    }
+
     @Test fun `if the note can't be saved there is no entry either`() {
         val failing = object : AppendOnlyNotes by notes { override fun create(title: String, body: String): Note = throw java.io.IOException("full") }
         val tools = NoteTools(failing, "Dentist Tuesday at 4", today, emptyList(), { "c" }, agenda = agenda, links = links, now = now) { cards += it }

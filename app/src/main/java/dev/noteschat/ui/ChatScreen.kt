@@ -111,7 +111,11 @@ fun ChatScreen(
     var showModel by rememberSaveable { mutableStateOf(false) }
     if (showModel) ModelDialog(controller) { showModel = false }
     var showCalendar by rememberSaveable { mutableStateOf(false) }
-    if (showCalendar) CalendarDialog(controller) { showCalendar = false }
+    val askCalendar by controller.askCalendar.collectAsState()
+    if (showCalendar || askCalendar) CalendarDialog(controller) {
+        showCalendar = false
+        controller.calendarAsked()
+    }
     var showYouTube by rememberSaveable { mutableStateOf(false) }
     if (showYouTube) YouTubeDialog { showYouTube = false }
     var showLogs by rememberSaveable { mutableStateOf(false) }
@@ -529,6 +533,12 @@ private fun Reply(message: ChatMessage, waiting: String?, now: Long, controller:
                     onCancel = { controller.answerPlan(message.id, card.id, confirmed = false) },
                     onUndo = { controller.undoPlan(message.id, card.id) }.takeIf { message.canUndo(card, now) },
                 )
+                is Card.Unscheduled -> UnscheduledCard(
+                    card,
+                    open = controller.calendar.collectAsState().value.open,
+                    onAdd = { controller.schedule(message.id, card.id) },
+                    onSkip = { controller.skipSchedule(message.id, card.id) },
+                )
                 is Card.Duplicate -> DuplicateCard(
                     card,
                     onOpen = { onOpenNote(card.noteId) },
@@ -745,6 +755,37 @@ private fun PlanCard(
             if (onUndo != null) TextButton(onClick = onUndo, contentPadding = PaddingValues(0.dp)) { Text("Undo") }
         }
     }
+}
+
+/** An entry that waits until the calendar is open in the calendar app. */
+@Composable
+private fun UnscheduledCard(card: Card.Unscheduled, open: Boolean, onAdd: () -> Unit, onSkip: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    CardFrame(colors.primary, if (card.status == ProposalStatus.APPLIED) "In your calendar" else "Not in your calendar yet") {
+        if (card.status == ProposalStatus.APPLIED) EntryText(card.entry) else Text("${card.entry.title}: ${card.entry.whenText}")
+        when (card.status) {
+            ProposalStatus.PENDING -> {
+                if (!open) {
+                    Text("First open the calendar \"${Entry.NAME}\" in your calendar app.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Button(onClick = { openCalendarApp(context) }) { Text("Open calendar app") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (open) Button(onClick = onAdd) { Text("Add to calendar") } else OutlinedButton(onClick = onAdd) { Text("Add to calendar") }
+                    TextButton(onClick = onSkip) { Text("Skip") }
+                }
+            }
+            ProposalStatus.APPLIED -> OpenEntry(card.entry)
+            ProposalStatus.DECLINED -> Outcome("Only in your notes")
+            ProposalStatus.OUTDATED -> Outcome("That time has passed, so it is only in your notes.")
+        }
+    }
+}
+
+internal fun openCalendarApp(context: android.content.Context) = try {
+    context.startActivity(PhoneCalendar.APP)
+} catch (_: ActivityNotFoundException) {
+    Toast.makeText(context, "No calendar app was found.", Toast.LENGTH_LONG).show()
 }
 
 @Composable

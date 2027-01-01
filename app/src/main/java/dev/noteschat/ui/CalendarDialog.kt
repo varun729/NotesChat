@@ -56,8 +56,10 @@ internal fun CalendarDialog(controller: ChatController, onClose: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (val s = state) {
                     CalendarState.Off, CalendarState.NotAllowed -> {
-                        Text("Things with a day or time then go in your notes and your calendar. Your calendar app shows them and alerts you.")
-                        Text("The app looks at the calendars that are switched on there, and adds only to one named ${Entry.NAME}. If that one is in a Google account, Google gets the title, time and place of each entry, and nothing else from your notes.")
+                        Text("Notes Chat puts events and reminders in a calendar named \"${Entry.NAME}\", and your calendar app alerts you.")
+                        Text("1. Open \"${Entry.NAME}\" in your calendar app: switch it on in the list of calendars there.")
+                        OutlinedButton(onClick = { openCalendarApp(context) }) { Text("Open calendar app") }
+                        Text("2. Come back and allow Notes Chat to use the calendar.")
                         if (refused) {
                             Text("Android did not give the permission. You can allow Calendar in the app's settings.", color = MaterialTheme.colorScheme.error)
                             OutlinedButton(onClick = {
@@ -65,21 +67,36 @@ internal fun CalendarDialog(controller: ChatController, onClose: () -> Unit) {
                             }) { Text("Open settings") }
                         }
                         Button(onClick = { ask.launch(PhoneCalendar.PERMISSIONS.toTypedArray()) }) { Text("Connect") }
+                        Text(
+                            "The app looks at the calendars that are switched on there, and adds only to \"${Entry.NAME}\". If that one is in a Google account, Google gets the title, time and place of each entry, and nothing else from your notes.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                     CalendarState.Missing -> {
-                        Text("There is no calendar named ${Entry.NAME} on this phone yet.", fontWeight = FontWeight.SemiBold)
-                        Text("1. In a browser, open calendar.google.com with your Google account. On a phone, use the desktop version of the page.")
-                        Text("2. Next to \"Other calendars\", choose +, then \"Create new calendar\", and name it ${Entry.NAME}.")
-                        Text("3. In your calendar app, make sure that it is switched on under this account. Syncing can take a few minutes.")
-                        Button(onClick = controller::checkCalendar) { Text("Look again") }
+                        Text("The calendar \"${Entry.NAME}\" is not open on this phone yet.", fontWeight = FontWeight.SemiBold)
+                        Text("Open your calendar app and switch on \"${Entry.NAME}\" under your Google account. Syncing can take a few minutes.")
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = { openCalendarApp(context) }) { Text("Open calendar app") }
+                            OutlinedButton(onClick = controller::lookForCalendar) { Text("Look again") }
+                        }
+                        Text("Is it not in the list? Then create it once: open calendar.google.com in a browser (on a phone, as desktop page). Next to \"Other calendars\", choose +, then \"Create new calendar\", and name it ${Entry.NAME}.", style = MaterialTheme.typography.bodySmall)
                     }
                     is CalendarState.Ready -> {
-                        Text("Connected to ${Entry.NAME}${if (s.account.isEmpty()) "" else " in ${s.account}"}.")
-                        if (!s.shown) Text("It is switched off in your calendar app, so you get no alerts. Switch it on there.", color = MaterialTheme.colorScheme.error)
+                        if (s.shown) Text("Connected to ${Entry.NAME}${if (s.account.isEmpty()) "" else " in ${s.account}"}.") else {
+                            Text("The calendar \"${Entry.NAME}\" is switched off in your calendar app, so nothing goes in it. Please switch it on there.", fontWeight = FontWeight.SemiBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(onClick = { openCalendarApp(context) }) { Text("Open calendar app") }
+                                OutlinedButton(onClick = controller::lookForCalendar) { Text("Look again") }
+                            }
+                        }
                         if (which != LocalModel.GEMMA) Text("${which.title} can't use the calendar. Choose ${LocalModel.GEMMA.title} under Model.", color = MaterialTheme.colorScheme.error)
-                        Text("Try \"dentist on Tuesday at 4\", \"remind me tomorrow at 11 to call the bank\" or \"what's on this week?\"")
+                        if (s.shown) Text("Try \"dentist on Tuesday at 4\", \"remind me tomorrow at 11 to call the bank\" or \"what's on this week?\"")
                     }
                 }
+                if (state == CalendarState.Off) TextButton(onClick = {
+                    controller.useCalendar(false)
+                    onClose()
+                }, contentPadding = PaddingValues(0.dp)) { Text("Don't use a calendar") }
                 if (state != CalendarState.Off) TextButton(onClick = { controller.useCalendar(false) }, contentPadding = PaddingValues(0.dp)) {
                     Text("Disconnect")
                 }
@@ -98,7 +115,7 @@ internal fun CalendarLine(controller: ChatController) {
     if (show) CalendarDialog(controller) { show = false }
     val text = when {
         state == CalendarState.Missing -> "The calendar ${Entry.NAME} is not on this phone, so nothing goes in the calendar."
-        (state as? CalendarState.Ready)?.shown == false -> "The calendar ${Entry.NAME} is switched off in your calendar app, so there are no alerts."
+        (state as? CalendarState.Ready)?.shown == false -> "The calendar ${Entry.NAME} is switched off in your calendar app, so nothing goes in it."
         state == CalendarState.NotAllowed -> "The calendar permission is off, so nothing goes in the calendar."
         state == CalendarState.Off && offer -> "Notes Chat can put events and reminders in your calendar."
         else -> return

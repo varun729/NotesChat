@@ -31,6 +31,9 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
     val allowed: Boolean
         get() = PERMISSIONS.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
+    /** Entries go in only while the calendar is there and switched on. Otherwise nobody would be alerted. */
+    override val open: Boolean get() = own()?.shown == true
+
     /** The calendar to write to, preferably one that Google syncs. Null if there is none yet. */
     fun own(): Own? {
         if (!allowed) return null
@@ -42,6 +45,7 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
     }
 
     override fun between(from: LocalDateTime, to: LocalDateTime): List<Entry> {
+        if (!allowed) throw SecurityException("The calendar permission is missing")
         val own = own()?.id
         val uri = Instances.CONTENT_URI.buildUpon().let {
             // All-day events lie in UTC, so the search is a day wider on both sides and then exact below.
@@ -78,8 +82,8 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
 
     override fun add(entry: Entry): Entry? {
         val calendar = own()
-        if (calendar == null) {
-            Log.w("PhoneCalendar", "There is no calendar to write to. Allowed: $allowed")
+        if (calendar?.shown != true) {
+            Log.w("PhoneCalendar", "There is no open calendar to write to. Allowed: $allowed, there: ${calendar != null}")
             return null
         }
         val values = times(entry).apply {
@@ -157,6 +161,15 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
 
     private fun millis(time: LocalDateTime) = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
+    /** Asks Android to fetch new calendars from the user's accounts. */
+    fun sync() {
+        runCatching {
+            android.content.ContentResolver.requestSync(null, android.provider.CalendarContract.AUTHORITY, android.os.Bundle().apply {
+                putBoolean(android.content.ContentResolver.SYNC_EXTRAS_MANUAL, true)
+            })
+        }
+    }
+
     private fun <T> query(uri: Uri, columns: Array<String>, where: String?, args: Array<String>?, order: String?, read: Cursor.() -> T): List<T> =
         context.contentResolver.query(uri, columns, where, args, order)?.use { c -> buildList { while (c.moveToNext()) add(c.read()) } }.orEmpty()
 
@@ -164,6 +177,10 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
         val PERMISSIONS = listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
         private const val GOOGLE = "com.google"
         private const val DAY_BEFORE = 15 * 60
+
+        /** The calendar app that the user has chosen as default, at today. */
+        val APP = android.content.Intent(android.content.Intent.ACTION_VIEW)
+            .setData(android.provider.CalendarContract.CONTENT_URI.buildUpon().appendPath("time").let { ContentUris.appendId(it, System.currentTimeMillis()) }.build())
 
         fun uri(event: Long): Uri = ContentUris.withAppendedId(Events.CONTENT_URI, event)
     }

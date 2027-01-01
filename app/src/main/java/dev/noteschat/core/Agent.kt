@@ -169,6 +169,8 @@ class Agent(
             tools.gaveUp -> "$answer\n\nThat was too much for one message, so I stopped before the end. Not saved: ${tools.refused.joinToString("; ") { it.take(200) }}. Please send the rest again from there."
             tools.refused.isNotEmpty() -> "$answer\n\nThis part was not saved: ${tools.refused.joinToString("; ") { it.take(200) }}"
             tools.noEntry.let { it != null && it !in answer } -> "$answer\n\n${tools.noEntry}"
+            // Nothing that the model says about the calendar is true then.
+            tools.calendarFailed && agenda?.open == false -> NOT_OPEN + if (proposals > 0) "\n\nThe other change waits for you to confirm or cancel it." else ""
             tools.calendarFailed -> "$answer\n\n$NO_ENTRY"
             tools.notChanged && added > 0 && proposals == 0 -> "$answer\n\nNothing was removed or changed. If you want that too, please ask for it in a message of its own."
             stopped != null -> "$answer\n\n$STOPPED$reason"
@@ -235,6 +237,8 @@ class Agent(
         val named = agenda.between(today.minusDays(60), today.plusDays(400))
             .filter { it !in coming && NoteSearch.tokens(it.title).any(words::contains) }.distinctBy { it.id }.take(4)
         val events = (coming + named).sortedBy { it.start }
+        if (!agenda.open) return "The calendar \"${Entry.NAME}\" is not open in the calendar app, so its entries can't be seen." +
+            if (events.isEmpty()) "" else " Other calendars, the next two weeks:\n${events.joinToString("\n") { it.forModel }}"
         if (events.isEmpty()) return "The calendar has nothing in the next two weeks."
         val rest = all.size - coming.size
         val until = (coming.lastOrNull()?.start ?: today).format(Entry.MODEL_DAY)
@@ -295,6 +299,7 @@ class Agent(
         private const val MAX_EVENTS = 10
         private const val TAG = "Agent"
         const val NO_ENTRY = "The calendar did not take the entry, so this is only in your notes."
+        const val NOT_OPEN = "Saved in your notes, but not in your calendar yet. Please open the calendar \"${Entry.NAME}\" in your calendar app first. Then tap \"Add to calendar\" below, or ask me to add it."
         const val NOT_SCHEDULED = "The model stopped before it made a calendar entry, so your message is only in your notes, word for word."
         const val STOPPED = "The model stopped early, so please check this."
         const val NOTHING_DONE = "Nothing was saved or changed."

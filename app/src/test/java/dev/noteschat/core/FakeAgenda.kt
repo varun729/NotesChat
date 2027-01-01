@@ -5,6 +5,7 @@ import java.time.LocalDateTime
 class FakeAgenda : EditableAgenda {
     val map = linkedMapOf<Long, Entry>()
     var broken = false
+    override var open = true
     private var next = 11L
 
     fun seed(title: String, start: String, minutes: Long = 60, own: Boolean = true, repeats: Boolean = false, calendar: String = Entry.NAME): Entry {
@@ -14,7 +15,7 @@ class FakeAgenda : EditableAgenda {
 
     override fun between(from: LocalDateTime, to: LocalDateTime) = map.values.filter { it.start < to && it.end > from || it.start == from }.sortedBy { it.start }
     override fun get(id: Long) = map[id]
-    override fun add(entry: Entry): Entry? = if (broken) null else entry.copy(id = next++).also { map[it.id] = it }
+    override fun add(entry: Entry): Entry? = if (broken || !open) null else entry.copy(id = next++).also { map[it.id] = it }
     override fun takeBack(entry: Entry) { map.remove(entry.id) }
     override fun change(before: Entry, after: Entry): Boolean {
         if (broken || map[before.id]?.sameAs(before) != true) return false

@@ -84,6 +84,20 @@ sealed interface Card {
         val entry: Entry? = null,
     ) : Card
 
+    /**
+     * A calendar entry that could not be made, because the calendar was not open. The note has [line] already, made
+     * from [words]. [entry] is complete except for its number, so the model is not needed to add it later.
+     */
+    data class Unscheduled(
+        override val id: String,
+        val entry: Entry,
+        val noteId: Long,
+        val noteTitle: String,
+        val line: String,
+        val words: String,
+        val status: ProposalStatus = ProposalStatus.PENDING,
+    ) : Card
+
     /** A change that waits for the user. */
     data class Proposal(
         override val id: String,
@@ -262,6 +276,24 @@ class ChangeApplier(private val notes: EditableNotes, private val agenda: Editab
         }
         links?.remove(entry.id)
         return true
+    }
+
+    /** [line] is the new line of the note, or null if the note no longer has the old one. */
+    class Scheduled(val entry: Entry, val line: String?)
+
+    /** Makes an entry that had to wait for the calendar. Null if the calendar does not take it. */
+    fun schedule(card: Card.Unscheduled, now: java.time.LocalDateTime): Scheduled? {
+        val calendar = agenda?.takeIf { it.open } ?: return null
+        val wanted = card.entry.run { copy(alertMinutes = Entry.alertFor(start, allDay, reminder, now)) }
+        // The user may have added it in the calendar app in the meantime.
+        val there = calendar.between(wanted.start, wanted.start.plusMinutes(1))
+            .find { it.own && !it.repeats && it.start == wanted.start && NoteSearch.tokens(it.title) == NoteSearch.tokens(wanted.title) }
+        val entry = there ?: calendar.add(wanted) ?: return null
+        val note = (listOfNotNull(notes.get(card.noteId)) + notes.all()).firstOrNull { n -> n.lines.count { it == card.line } == 1 } ?: return Scheduled(entry, null)
+        val line = EventLine.of(card.words, entry)
+        val changed = attempt { notes.replaceIfUnchanged(note, note.title, note.lines.joinToString("\n") { if (it == card.line) line else it }) }
+        if (changed) links?.put(EventLink(entry.id, note.id, line, entry.title, entry.start, entry.allDay))
+        return Scheduled(entry, line.takeIf { changed && note.id == card.noteId })
     }
 
     private fun undoText(card: Card.Added): Boolean {

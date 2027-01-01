@@ -331,12 +331,7 @@ class NoteTools(
             remind -> start.plusMinutes(15)
             else -> args.text("end_time", allowBlank = true).let(DateCheck::parseTime)?.let { endAfter(start, it) } ?: start.plusHours(1)
         }
-        val alert = when {
-            // Nine in the morning of the day before, or six in the evening if that is over.
-            time == null -> listOf(15 * 60, 6 * 60).find { start.minusMinutes(it.toLong()) > now }
-            remind -> 0
-            else -> java.time.Duration.between(now, start).toMinutes().coerceIn(0, 30).toInt()
-        }
+        val alert = Entry.alertFor(start, allDay = time == null, reminder = remind, now)
         val found = if (reason != null) null else try {
             calendar.between(start, start.plusMinutes(1))
         } catch (_: RuntimeException) {
@@ -353,8 +348,9 @@ class NoteTools(
             return mapOf("status" to "Nothing was added, because the calendar and the note already have exactly this")
         }
         // The entry is there, but the user has said something new about it, which goes in the note.
+        val wanted = Entry(0, title, start, end, time == null, args.text("place", allowBlank = true).oneLine().takeIf { Numbers.unknown(it, this.known).isEmpty() }.orEmpty(), reminder = remind, alertMinutes = alert)
         val entry = same ?: if (series || reason != null) null else try {
-            calendar.add(Entry(0, title, start, end, time == null, args.text("place", allowBlank = true).oneLine().takeIf { Numbers.unknown(it, this.known).isEmpty() }.orEmpty(), reminder = remind, alertMinutes = alert))
+            calendar.add(wanted)
         } catch (e: Exception) {
             Log.e(TAG, "The calendar refused the entry", e)
             null
@@ -363,8 +359,8 @@ class NoteTools(
         if (same == null) entry?.let { madeNow += it.id }
         val line = if (entry == null || place != null) Dates.pin(words, today) else EventLine.of(words, entry)
         val body = withRecording(if (long == null) line else "$line\n$long")
-        val wanted = args.text("note", allowBlank = true).oneLine().replace(Regex("^\\[note \\d+] ?"), "").take(80)
-        val name = wanted.takeIf { NoteSearch.tokens(it).isNotEmpty() && !it.equals(WithInstructions.TITLE, ignoreCase = true) } ?: REMINDERS
+        val named = args.text("note", allowBlank = true).oneLine().replace(Regex("^\\[note \\d+] ?"), "").take(80)
+        val name = named.takeIf { NoteSearch.tokens(it).isNotEmpty() && !it.equals(WithInstructions.TITLE, ignoreCase = true) } ?: REMINDERS
         val (note, created) = try {
             (place?.first ?: notes.all().firstOrNull { NoteSearch.tokens(it.title) == NoteSearch.tokens(name) })
                 ?.let { (notes.append(it.id, body) ?: fail("That note no longer exists")) to false } ?: (notes.create(name, body) to true)
@@ -378,6 +374,7 @@ class NoteTools(
         failedToWrite = false
         if (entry != null && place == null) links?.put(EventLink(entry.id, note.id, line, entry.title, entry.start, entry.allDay))
         onCard(Card.Added(newId(), note.id, note.title, body, created, entry = entry.takeIf { same == null }))
+        if (entry == null && reason == null && !series) onCard(Card.Unscheduled(newId(), wanted, note.id, note.title, line, words))
         return if (found != null) mapOf("status" to "Saved in the note. The calendar had this event already", "note_id" to note.id)
         else if (reason != null) mapOf("status" to "Saved in the note only", "tell the user" to reason, "note_id" to note.id)
         else if (entry == null) mapOf("status" to "Saved in the note, but the calendar entry could not be made", "note_id" to note.id)

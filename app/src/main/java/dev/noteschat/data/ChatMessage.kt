@@ -82,6 +82,8 @@ object CardJson {
                 JSONObject().put("keep", g.keep).put("title", g.title).put("merge", JSONArray(g.merge))
                     .put("titles", JSONArray(g.mergeTitles)).put("mark", g.mark).put("chosen", g.chosen)
             }))
+        is Card.Unscheduled -> JSONObject().put("type", "unscheduled").put("id", card.id).put("note", card.noteId).put("title", card.noteTitle)
+            .put("entry", encode(card.entry)).put("line", card.line).put("words", card.words).put("status", card.status.name)
         is Card.Duplicate -> JSONObject().put("type", "duplicate").put("id", card.id).put("note", card.noteId)
             .put("title", card.noteTitle).put("text", card.text).put("status", card.status.name)
         is Card.Similar -> JSONObject().put("type", "similar").put("id", card.id).put("note", card.noteId).put("title", card.noteTitle)
@@ -156,6 +158,7 @@ object CardJson {
         val title = o.getString("title")
         val change = when (val type = o.getString("type")) {
             "added" -> return Card.Added(id, note, title, o.getString("text"), o.getBoolean("created"), o.getBoolean("undone"), o.optJSONObject("entry")?.let(::entry))
+            "unscheduled" -> return Card.Unscheduled(id, entry(o.getJSONObject("entry")), note, title, o.getString("line"), o.getString("words"), ProposalStatus.valueOf(o.getString("status")))
             "duplicate" -> return Card.Duplicate(id, note, title, o.getString("text"), ProposalStatus.valueOf(o.getString("status")))
             "similar" -> return Card.Similar(
                 id, note, title, LineRef(o.getInt("line"), o.getString("old")), o.getLong("newNote"), o.getString("new"),

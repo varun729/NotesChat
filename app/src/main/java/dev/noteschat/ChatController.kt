@@ -20,6 +20,8 @@ import dev.noteschat.core.Confirmation
 import dev.noteschat.core.Consolidation
 import dev.noteschat.core.Drift
 import dev.noteschat.core.EditableNotes
+import dev.noteschat.core.Waiting
+import dev.noteschat.core.Entry
 import dev.noteschat.core.EventLine
 import dev.noteschat.core.InstructionStore
 import dev.noteschat.core.Kind
@@ -122,6 +124,9 @@ sealed interface CalendarState {
     data object Missing : CalendarState
     /** Without [shown], it is switched off in the calendar app and gives no alerts. */
     data class Ready(val account: String, val shown: Boolean = true) : CalendarState
+
+    /** Whether entries can go in. */
+    val open get() = this is Ready && shown
 }
 
 /** Holds the app's state for as long as the process lives. */
@@ -362,6 +367,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         ModelService.tell(context) { it.copy(open = true) }
         scope.launch {
             _calendar.value = calendarNow()
+            if (!settings.getBoolean(CALENDAR_ASKED, false)) if (_calendar.value.open || noCalendar) calendarAsked() else _askCalendar.value = true
             tellCalendarChanges()
         }
         scope.launch { refreshNotes() } // The vault may have been edited in Obsidian.
@@ -674,8 +680,26 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         }
     }
 
-    /** Bolt has no room for the extra tools. */
-    private val usesCalendar get() = _calendar.value is CalendarState.Ready && _which.value == LocalModel.GEMMA
+    /** Also while the calendar is not open yet, because then the entries wait for it. Bolt has no room for the extra tools. */
+    private val usesCalendar get() = (_calendar.value is CalendarState.Ready || !noCalendar) && _which.value == LocalModel.GEMMA
+
+    /** The user has said that no calendar should be used. */
+    private val noCalendar get() = settings.getBoolean(NO_CALENDAR, false)
+    private val _askCalendar = MutableStateFlow(false)
+
+    /** Whether to ask the user now to open the calendar. */
+    val askCalendar: StateFlow<Boolean> = _askCalendar.asStateFlow()
+
+    fun calendarAsked() {
+        settings.edit().putBoolean(CALENDAR_ASKED, true).commit()
+        _askCalendar.value = false
+    }
+
+    /** Looks for the calendar again, and has Android fetch it in case the user has just made it. */
+    fun lookForCalendar() {
+        phoneCalendar.sync()
+        checkCalendar()
+    }
 
     /** The user may have made or removed the calendar, or changed the permission, in another app. */
     private val _logs = MutableStateFlow("")
@@ -793,7 +817,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     }
 
     fun useCalendar(on: Boolean) {
-        settings.edit().putBoolean(CALENDAR, on).putBoolean(OFFER_CALENDAR, false).commit()
+        settings.edit().putBoolean(CALENDAR, on).putBoolean(NO_CALENDAR, !on).putBoolean(OFFER_CALENDAR, false).commit()
         _offerCalendar.value = false
         checkCalendar()
     }
@@ -813,7 +837,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
 
     /** The same when the app comes to the front, as a message of its own. */
     private suspend fun tellCalendarChanges() {
-        if (!usesCalendar) return
+        if (!usesCalendar || _calendar.value !is CalendarState.Ready) return
         historyLoaded.join() // Or a suggestion that is already waiting would come twice.
         engineLock.withLock {
             val pending = _messages.value.flatMap { it.cards }.filterIsInstance<Card.Proposal>()
@@ -1156,6 +1180,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 // A recording that is waiting does not belong to a typed "yes" or "no", so it stays.
                 if (text.isNotEmpty() && !photoNote && answerConfirmation(text, earlier)) return@launch
                 if (sound == null && Consolidation.isAskedFor(text)) return@launch planConsolidation()
+                if (sound == null && scheduleAsked(text, earlier)) return@launch
                 if (sound != null) {
                     link = recordings.save(sound).let { if (Recordings.isPhoto(sound.name)) Recordings.withTime(it, LocalDateTime.now()) else it }
                     // Until a note has the link, only this knows about the file.
@@ -1471,7 +1496,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         settings.edit().remove(TRYING_PRECISE).commit()
         Log.i(TAG, "Reply ${reply.id} ends, ${_speed.value}: $final")
         edit(reply.id) { it.copy(text = final) }
-        if (withCalendar && kind == Kind.QUESTION) suggestAfterCalendarChanges(reply.id, pending)
+        if (withCalendar && _calendar.value is CalendarState.Ready && kind == Kind.QUESTION) suggestAfterCalendarChanges(reply.id, pending)
         if (gemma.conversations >= MOST_CONVERSATIONS) scope.launch { renew(gemma) }
     }
 
@@ -1665,19 +1690,84 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         scope.launch {
             edit(messageId) { message ->
                 var questions = emptyList<Card>()
+                var gone: Card.Added? = null
                 val cards = message.cards.map { card ->
                     if (card is Card.Added && card.id == cardId && message.canUndo(card) && attempt { applier().undo(card) }) {
                         synchronized(events) { events += "The user took back this addition to note ${card.noteId}: ${card.text.take(200)}" }
                         questions = questions + askAboutRecordings(card.text)
+                        gone = card
                         card.copy(undone = true)
                     } else {
                         card
                     }
                 }
-                message.copy(cards = cards + questions)
+                // What is no longer in the note must not go in the calendar.
+                message.copy(cards = cards.filterNot { it is Card.Unscheduled && it.noteId == gone?.noteId && it.line in gone?.text.orEmpty().lines() } + questions)
             }
             refreshNotes()
         }
+    }
+
+    /** Makes a calendar entry that had to wait, if the calendar is open now. */
+    fun schedule(messageId: Long, cardId: String) {
+        scope.launch {
+            _calendar.value = calendarNow()
+            if (!_calendar.value.open) _askCalendar.value = true else {
+                scheduleNow(messageId, cardId)
+                refreshNotes()
+            }
+        }
+    }
+
+    /** Returns whether the entry is in the calendar now. */
+    private fun scheduleNow(messageId: Long, cardId: String): Boolean {
+        var added = false
+        edit(messageId) { message ->
+            val card = message.cards.firstOrNull { it is Card.Unscheduled && it.id == cardId && it.status == ProposalStatus.PENDING } as Card.Unscheduled? ?: return@edit message
+            val now = LocalDateTime.now()
+            fun settled(status: ProposalStatus, entry: Entry = card.entry) = message.copy(cards = message.cards.map { if (it.id == cardId) card.copy(status = status, entry = entry) else it })
+            if (card.entry.run { if (allDay) end else start } <= now) return@edit settled(ProposalStatus.OUTDATED)
+            val done = try {
+                applier().schedule(card, now)
+            } catch (e: Exception) {
+                Log.e(TAG, "The waiting entry was not made", e)
+                null
+            } ?: return@edit message
+            added = true
+            synchronized(events) { events += "The entry \"${card.entry.title}\" is in the calendar now: ${done.entry.whenText}" }
+            val text = message.cards.firstOrNull { it is Card.Added && !it.undone && it.noteId == card.noteId && card.line in it.text.lines() } as Card.Added?
+            // The card of the note then shows the entry too, and its Undo takes back both.
+            if (done.line == null || text == null) settled(ProposalStatus.APPLIED, done.entry)
+            else message.copy(cards = message.cards.filter { it.id != cardId }.map {
+                if (it !== text) it else text.copy(text = text.text.lines().joinToString("\n") { l -> if (l == card.line) done.line else l }, entry = done.entry)
+            })
+        }
+        return added
+    }
+
+    fun skipSchedule(messageId: Long, cardId: String) = answerCard<Card.Unscheduled>(messageId, cardId) {
+        if (it.status == ProposalStatus.PENDING) it.copy(status = ProposalStatus.DECLINED) else it
+    }
+
+    /** "Add it to my calendar now": makes the entries that had to wait, without the model. */
+    private suspend fun scheduleAsked(text: String, earlier: List<ChatMessage>): Boolean {
+        val waiting = earlier.flatMap { m -> m.cards.filterIsInstance<Card.Unscheduled>().filter { it.status == ProposalStatus.PENDING }.map { it to m.id } }
+        val asked = Waiting.asked(text, waiting.map { it.first }) ?: return false
+        _calendar.value = calendarNow()
+        if (!_calendar.value.open) {
+            add(db.insertMessage(false, "The calendar \"${Entry.NAME}\" is still not open in your calendar app, so nothing was added. Please open it there first, and then ask me again."))
+            _askCalendar.value = true
+            return true
+        }
+        val done = asked.filter { card -> scheduleNow(waiting.first { it.first.id == card.id }.second, card.id) }
+        refreshNotes()
+        val failed = asked - done.toSet()
+        add(db.insertMessage(false, listOfNotNull(
+            if (done.isEmpty()) null else "Added to your calendar: ${done.joinToString("; ") { "${it.entry.title}, ${it.entry.whenText}" }}.",
+            if (failed.isEmpty()) null else "Not added: ${failed.joinToString("; ") { "${it.entry.title}, ${it.entry.whenText}" }}. " +
+                if (failed.all { it.entry.start <= LocalDateTime.now() }) "That time has passed." else "Please try again.",
+        ).joinToString("\n\n")))
+        return true
     }
 
     /** Adds text that was left out because it is saved already. */
@@ -1865,6 +1955,8 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val CALENDAR = "calendar"
         const val CALENDAR_CHANGED = "Your calendar has changed. Should the notes follow?"
         const val OFFER_CALENDAR = "offer_calendar"
+        const val CALENDAR_ASKED = "calendar_asked"
+        const val NO_CALENDAR = "no_calendar"
         const val TRYING = "trying"
         const val PRECISE = "precise"
         const val TRYING_PRECISE = "trying_precise"

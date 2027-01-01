@@ -82,7 +82,9 @@ Optional, and only with Gemma. The app has no alerts of its own: it writes to An
 
 **Set up once:** create a calendar named exactly `Notes Chat` at [calendar.google.com](https://calendar.google.com) in a browser, because Android apps can't create one in a Google account. Check in your calendar app that it is switched on. Then choose *Calendar and reminders* in the app's menu and allow access.
 
-- The app writes only to the calendar named `Notes Chat`. If that one is switched off in your calendar app, Android gives no alerts for it, and the app says so. It reads the others that are switched on, to answer questions such as "am I free on Monday?".
+- On first use, the app asks the user to open `Notes Chat` in the default calendar app, with a button that opens it.
+- While that calendar is missing, switched off or not allowed, a message with a day or time goes in the notes, and its entry waits on a card with the day and time worked out. Once the calendar is open, *Add to calendar* on the card makes the entry, and so does asking in the chat, such as "add it to my calendar now". The model is not needed for that.
+- The app writes only to the calendar named `Notes Chat`, and only while it is switched on in your calendar app, because Android gives no alerts otherwise. It reads the others that are switched on, to answer questions such as "am I free on Monday?".
 - **Events** last an hour unless you say otherwise, with an alert 30 minutes before. **Reminders** alert at their time, or at 9:00 if you gave only a day. A day without a time makes an all-day event, with an alert the day before.
 - The note gets the date and the words "calendar entry created", for example `Dentist Tuesday at 4 (Tue 29 Dec 2026, 4:00 pm, calendar entry created)`. That is written only after the entry exists. Lines go in the note that your instructions name or that fits, or in "Reminders".
 - Adding happens immediately, and one *Undo* takes back both. Moving, cancelling or marking done (✓) is one confirmation for both. If either has changed since, neither is touched. The note is changed first, because it can be put back exactly if the calendar then fails.

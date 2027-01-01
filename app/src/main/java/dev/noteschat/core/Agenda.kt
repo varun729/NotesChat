@@ -55,6 +55,14 @@ data class Entry(
             if ('T' in text) LocalDateTime.parse(text)
             else LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(text.toLong()), java.time.ZoneId.systemDefault())
 
+        /** How many minutes before its start an entry alerts, or null if it is too late for that. */
+        fun alertFor(start: LocalDateTime, allDay: Boolean, reminder: Boolean, now: LocalDateTime): Int? = when {
+            // Nine in the morning of the day before, or six in the evening if that is over.
+            allDay -> listOf(15 * 60, 6 * 60).find { start.minusMinutes(it.toLong()) > now }
+            reminder -> 0
+            else -> java.time.Duration.between(now, start).toMinutes().coerceIn(0, 30).toInt()
+        }
+
         const val NAME = "Notes Chat"
         const val DONE = "✓ "
         private val DAY = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH)
@@ -65,6 +73,9 @@ data class Entry(
 
 /** What the model may use without the user confirming: look, and add. */
 interface AddOnlyAgenda {
+    /** Whether entries can be added now. Otherwise the user has to open the calendar in the calendar app first. */
+    val open: Boolean get() = true
+
     /** Everything in the calendars that the user has switched on, in order. */
     fun between(from: LocalDateTime, to: LocalDateTime): List<Entry>
     fun get(id: Long): Entry?
@@ -110,6 +121,27 @@ object EventLine {
         (listOfNotNull(notes.get(link.note)).asSequence() + notes.all().asSequence()).firstNotNullOfOrNull { note ->
             note.lines.indexOf(link.line).takeIf { it >= 0 }?.let { note to LineRef(it + 1, link.line) }
         }
+}
+
+/** Finds out whether the user asks for the entries that are still waiting for the calendar. */
+object Waiting {
+    private val calendar = Regex("(?i)\\b(calend[ae]rs?|entry|entries|events?|reminders?)\\b|कैलेंडर|कैलेण्डर|एंट्री|रिमाइंडर")
+    private val add = Regex("(?i)\\b(add|create|make|put|try|retry|schedule|set|save|daa?l|bana|jod|kar ?do|kar ?de)\\b|डाल|बना|जोड़|कर दो|कर दे")
+    private val opened = Regex("(?i)\\b(opened|is open|open now|switched (it )?on|khol (di|li)y?a|khul gaya)\\b|खोल दिया|खुल गया")
+    private val several = Regex("(?i)\\b(all|both|entries|events|reminders|them|these|those|sab|dono|saare)\\b|सब|दोनों")
+    private val plain = ("calendar calender calendars calander entry entries event events reminder reminders add create make put try retry schedule set save dal daal bana jod kar karo do de diya kholdiya khol khul gaya " +
+        "please now again earlier before previous last failed missing waiting open opened switched on all both them these those it that this the my to in into for from was not because can you could app notes chat note " +
+        "mein me main ab abhi phir se wala wali pehle sab dono saare ko ka ki ke yes ok okay haan hai is now").split(" ").toSet()
+
+    /** Null if the message is about something else, and then the model answers it. */
+    fun asked(message: String, waiting: List<Card.Unscheduled>): List<Card.Unscheduled>? {
+        if (waiting.isEmpty() || message.length > 120 || !calendar.containsMatchIn(message) || !(add.containsMatchIn(message) || opened.containsMatchIn(message))) return null
+        // With a day or time of its own, it is about something new.
+        if (DateCheck.namesDay(message) || DateCheck.namesTime(message)) return null
+        val words = NoteSearch.tokens(message).filter { it !in plain }
+        if (words.isEmpty()) return if (several.containsMatchIn(message) || opened.containsMatchIn(message)) waiting else waiting.takeLast(1)
+        return waiting.filter { card -> NoteSearch.tokens("${card.entry.title} ${card.words}").any { it in words } }.ifEmpty { null }
+    }
 }
 
 /** Notes whose calendar entry was changed or deleted in a calendar app. The user decides whether the note follows. */
