@@ -808,7 +808,7 @@ class ScreenTest {
         shot("29-photo-saved")
     }
 
-    @Test fun `a photo note goes past the model, and has its time beside it`() {
+    @Test fun `a photo note makes no reminder, and has its time beside it`() {
         val picture = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF6A8A4A.toInt()) }
         val file = File(context.cacheDir, "shared.png").apply { outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         val controller = ChatController(context)
@@ -825,14 +825,13 @@ class ScreenTest {
         compose.waitForIdle()
         shot("33-caption")
         compose.onNodeWithContentDescription("Send").performClick()
-        waitFor("The photo is saved.")
+        waitFor("The photo is saved. The caption is as you typed it.") // There is no model to correct it.
         compose.waitUntil(10_000) { !controller.busy.value }
         val note = notes().all().single()
         assertEquals("Photos", note.title)
         assertTrue(note.body, note.body.matches(Regex("Parking tomorrow at 4 pm\n!\\[\\[Photo [\\d -]+\\.jpg]] \\d+ \\w{3} \\d{4}, \\d+:\\d\\d [ap]m")))
         assertEquals(false, controller.photoNote.value)
         val reply = controller.messages.value.last()
-        assertEquals("The photo is saved.", reply.text)
         controller.undo(reply.id, reply.cards.single().id)
         compose.waitUntil(10_000) { notes().all().isEmpty() }
     }

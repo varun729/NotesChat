@@ -13,6 +13,8 @@ import android.provider.AlarmClock
 import dev.noteschat.core.Agent
 import dev.noteschat.core.AlarmAnswer
 import dev.noteschat.core.AlarmForm
+import dev.noteschat.core.Caption
+import dev.noteschat.core.NoteSearch
 import dev.noteschat.core.Card
 import dev.noteschat.core.Change
 import dev.noteschat.core.ChangeApplier
@@ -1188,10 +1190,11 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                     _recording.value = null
                     setPhotoNote(false)
                 }
-                // A photo note goes past the model, so nothing in it can become a reminder.
+                // The model only corrects the caption of a photo note, afterwards. So nothing in it can become a reminder.
                 if (text.isNotEmpty() && !photoNote) answer(text, earlier, newTask, link) else add(db.insertMessage(false, "The ${thing(link)} is saved."))
                 link?.let { keepInNote(text, it) }
                 settings.edit().remove(UNFILED).commit()
+                if (photoNote && text.isNotEmpty()) link?.let { correctCaption(text, it) }
             } catch (e: IOException) {
                 Log.e(TAG, "The recording was not saved", e)
                 add(db.insertMessage(false, if (link == null) "The ${thing(sound?.name)} could not be saved: ${e.message}"
@@ -1225,6 +1228,49 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             it.copy(text = if (text.isEmpty() || said == "The ${thing(link)} is saved.") said else "$said\n\nThe ${thing(link)} is in \"${note.title}\".", cards = it.cards + card)
         }
         refreshNotes()
+    }
+
+    /** The note is saved already, with the caption as typed. So nothing is lost if the app ends or the user taps Stop here. */
+    private suspend fun correctCaption(text: String, link: String) {
+        val reply = _messages.value.last { !it.fromUser && it.cards.any { card -> card is Card.Added && link in card.text } }
+        val saved = reply.text
+        if (text.length > Caption.MAX) return
+        edit(reply.id, save = false) { it.copy(text = "$saved Correcting the caption…") }
+        var said = "$saved The caption is as you typed it."
+        try {
+            withModel(stopping, otherwise = {}) { gemma ->
+                if (stopRequested) return@withModel
+                trying(foreground)
+                var answer = ""
+                val names = Names.known(Names.parse(_names.value), _instructions.value, store.all()).filter { NoteSearch.tokens(it).any { w -> w in NoteSearch.tokens(text) } }
+                gemma.ask(listOf(Caption.question(text, names))) { _, all -> answer = all }
+                val new = Caption.parse(answer, text)
+                Log.i(TAG, "Caption of ${text.length} characters: ${if (new != null) "corrected" else if (answer.trim() == text) "was right" else "the answer was not used: $answer"}")
+                if (answer.trim() == text) said = saved
+                if (new != null && changeCaption(reply.id, text, new, link)) said = "$saved The caption is corrected."
+            }
+        } catch (_: CancellationException) {
+            // The user tapped Stop.
+        } catch (e: Exception) {
+            Log.e(TAG, "The caption was not corrected", e)
+        } finally {
+            trying(false)
+            edit(reply.id) { it.copy(text = said) }
+            refreshNotes()
+        }
+    }
+
+    private fun changeCaption(messageId: Long, old: String, new: String, link: String): Boolean {
+        var done = false
+        edit(messageId) { message ->
+            val card = message.cards.firstOrNull { it is Card.Added && !it.undone && link in it.text } as Card.Added? ?: return@edit message
+            val note = store.get(card.noteId) ?: return@edit message
+            // The user may have changed the note in Obsidian in the meantime.
+            if (note.body.split("$old\n$link").size != 2) return@edit message
+            done = store.replaceIfUnchanged(note, note.title, note.body.replace("$old\n$link", "$new\n$link"))
+            if (!done) message else message.copy(cards = message.cards.map { if (it === card) card.copy(text = card.text.replace("$old\n$link", "$new\n$link")) else it })
+        }
+        return done
     }
 
     /** A recording that was stored just before the app ended gets its link now. */
