@@ -136,7 +136,20 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
     /** One failed task must not end the app. The user sees that nothing happened, and the log says why. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.e(TAG, "A task failed", e) })
     private val db = NotesDb(context)
-    private val settings = context.getSharedPreferences("notes", Context.MODE_PRIVATE)
+    private val settings = context.getSharedPreferences("notes", Context.MODE_PRIVATE).also {
+        // Nothing is stored only if the app was never used. After an update, the tutorial stays in the menu.
+        if (TUTORIAL_OPEN !in it) it.edit().putBoolean(TUTORIAL_OPEN, it.all.isEmpty()).commit()
+    }
+    private val _tutorial = MutableStateFlow(settings.getBoolean(TUTORIAL_OPEN, false))
+
+    /** Whether the tutorial is still to be shown on first use. */
+    val tutorial: StateFlow<Boolean> = _tutorial.asStateFlow()
+
+    fun tutorialSeen() {
+        settings.edit().putBoolean(TUTORIAL_OPEN, false).commit()
+        _tutorial.value = false
+    }
+
     private val instructionFile = context.getSharedPreferences("instructions", Context.MODE_PRIVATE)
     private val _names = MutableStateFlow(instructionFile.getString(NAMES, "").orEmpty())
     val names: StateFlow<String> = _names.asStateFlow()
@@ -2002,6 +2015,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val CALENDAR_CHANGED = "Your calendar has changed. Should the notes follow?"
         const val OFFER_CALENDAR = "offer_calendar"
         const val CALENDAR_ASKED = "calendar_asked"
+        const val TUTORIAL_OPEN = "tutorial_open"
         const val NO_CALENDAR = "no_calendar"
         const val TRYING = "trying"
         const val PRECISE = "precise"

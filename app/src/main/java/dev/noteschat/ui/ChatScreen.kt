@@ -96,6 +96,7 @@ fun ChatScreen(
     onNotes: () -> Unit,
     onInstructions: () -> Unit,
     onNames: () -> Unit,
+    onTutorial: () -> Unit,
     onOpenNote: (Long) -> Unit,
 ) {
     val model by controller.model.collectAsState()
@@ -146,6 +147,13 @@ fun ChatScreen(
                         speed?.let {
                             DropdownMenuItem(text = { Text(it) }, onClick = { menu = false }, enabled = false)
                         }
+                        DropdownMenuItem(
+                            text = { Text("Tutorial") },
+                            onClick = {
+                                menu = false
+                                onTutorial()
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text("Instructions") },
                             onClick = {

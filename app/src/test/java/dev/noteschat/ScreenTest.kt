@@ -202,6 +202,36 @@ class ScreenTest {
         assertNull(phone.get(entry.id))
     }
 
+    @Test fun `the tutorial opens on first use, and later from the menu`() {
+        choose(null)
+        val controller = ChatController(context)
+        controller.pretend(ModelState.Failed("no model in a test"))
+        controller.onForeground()
+        compose.waitUntil(10_000) { controller.askCalendar.value }
+        compose.setContent { NotesChatUi(controller) }
+        for ((i, page) in dev.noteschat.ui.TUTORIAL.withIndex()) {
+            compose.onNodeWithContentDescription("Page ${i + 1} of ${dev.noteschat.ui.TUTORIAL.size}").assertExists()
+            compose.onNodeWithText(page.title).assertExists()
+            assertEquals(0, compose.onAllNodesWithText("Calendar and reminders").fetchSemanticsNodes().size) // That question waits.
+            shot("4${i}-tutorial")
+            assertEquals(true, ChatController(context).tutorial.value) // Closing the app half way shows it again.
+            compose.onNodeWithText(if (page === dev.noteschat.ui.TUTORIAL.last()) "Start" else "Next").performClick()
+            compose.waitForIdle()
+        }
+        waitFor("Calendar and reminders")
+        assertEquals(false, ChatController(context).tutorial.value)
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Tutorial").performClick()
+        waitFor("How to use Notes Chat")
+        compose.onNodeWithText("Skip").performClick()
+        compose.onNodeWithContentDescription("More").assertExists()
+    }
+
+    @Test fun `someone who has used the app before is not sent to the tutorial`() {
+        assertEquals(false, ChatController(context).tutorial.value) // The tests have a vault.
+    }
+
     @Test fun `the first use asks for the calendar once`() {
         val provider = org.robolectric.Robolectric.buildContentProvider(FakeCalendarProvider::class.java).create("com.android.calendar").get()
         val controller = ChatController(context)

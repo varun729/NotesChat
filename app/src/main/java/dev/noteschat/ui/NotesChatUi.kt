@@ -61,6 +61,8 @@ fun NotesChatUi(controller: ChatController) {
         var openNote by rememberSaveable { mutableStateOf<Long?>(null) }
         var showInstructions by rememberSaveable { mutableStateOf(false) }
         var showNames by rememberSaveable { mutableStateOf(false) }
+        var showTutorial by rememberSaveable { mutableStateOf(false) }
+        val firstUse by controller.tutorial.collectAsState()
         val names by controller.names.collectAsState()
         val instructions by controller.instructions.collectAsState()
         val notes by controller.notes.collectAsState()
@@ -80,6 +82,11 @@ fun NotesChatUi(controller: ChatController) {
                     crop.photo, crop.fromCamera, remember { Phone.hasPen(context) }, crop.drawn, controller::drawOnPhoto, controller::undoDrawing,
                     controller::turnPhoto, controller::usePhoto, controller::cancelCrop,
                 )
+                // The questions of the chat screen, such as the one about the calendar, come after it.
+                showTutorial || firstUse -> TutorialScreen(onClose = {
+                    showTutorial = false
+                    controller.tutorialSeen()
+                })
                 showNames -> NamesScreen(
                     saved = names,
                     found = remember(instructions, notes) { Names.found(instructions, notes) },
@@ -110,6 +117,7 @@ fun NotesChatUi(controller: ChatController) {
                     onNotes = { showNotes = true },
                     onInstructions = { showInstructions = true },
                     onNames = { showNames = true },
+                    onTutorial = { showTutorial = true },
                     onOpenNote = { id ->
                         if (id == WithInstructions.ID) showInstructions = true
                         else if (notes.any { it.id == id }) openNote = id

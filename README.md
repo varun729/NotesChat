@@ -17,6 +17,8 @@ A chat interface to your notes, with a language model running on the phone: Gemm
 
 Get the newest `NotesChat-<version>.apk` from [Releases](https://github.com/varun729/NotesChat/releases) and open it on the phone.
 
+When the app is opened for the first time, a tutorial of seven short pages shows what it can do. *Tutorial* in the menu opens it again.
+
 ### Phones
 
 | Phone | State |
