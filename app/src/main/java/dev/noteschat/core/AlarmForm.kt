@@ -111,7 +111,7 @@ class AlarmForm(private val asker: Asker) {
         private val waking = Regex("(?i)\\b(wake|jaga\\w*|utha\\w*)\\b|जगा|उठा")
 
         /** "Wake me up for the gym" and "flight hai" are about the gym and the flight. */
-        private val around = Regex("(?i)^(to )?wake( me)?( up)?( (for|to))?\\b|^(for )?(the|my|a|an) |^for | (hai|ke liye|ka|ki)$")
+        private val around = Regex("(?i)^(to )?wake( me)?( up)?( (for|to))?\\b( (the|my|a|an)\\b)?|^(for )?(the|my|a|an) |^for | (hai|ke liye|ka|ki)$")
         // "6 am" or "subah" is no reason for an alarm.
         private val onlyTime = Regex("(?i)\\b(wake|jaga\\w*|utha\\w*|noon|midnight|tonight|every|daily|roz|har|weekdays?|weekends?|recurring|repeat\\w*)\\b|^(mornings?|evenings?|night|subah|shaa?m|raat|dopahar)$")
         private val changing = Regex("(?i)^(please )?(change|move|shift|cancel|delete|remove|stop|turn off|switch off)\\b.{0,30}\\balarm|\\balarm\\b.{0,20}\\b(badal|hata|band kar|cancel kar)")
