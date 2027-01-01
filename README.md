@@ -17,6 +17,15 @@ A chat interface to your notes, with a language model running on the phone: Gemm
 
 Get the newest `NotesChat-<version>.apk` from [Releases](https://github.com/varun729/NotesChat/releases) and open it on the phone.
 
+### Phones
+
+| Phone | State |
+|---|---|
+| Galaxy S23 Ultra, 12 GB | Supported: the only phone that the app is used and tested on |
+| Galaxy S24 Ultra, S25 Ultra, S26 Ultra, Xiaomi 17 Ultra | Expected to work, but not tested |
+
+All others are unsupported. The app needs Android 14, a 64-bit ARM processor, about 12 GB of memory, 5 GB of free storage, and a GPU that LiteRT-LM can use through OpenCL. Phones with an Exynos 2600, such as some Galaxy S26, are known to fail in LiteRT-LM ([issue 2114](https://github.com/google-ai-edge/LiteRT-LM/issues/2114)).
+
 ## Build
 
 **GitHub:** the "Build APK" action runs the tests and builds the app on every push. For the phone, use the APK under [Releases](https://github.com/varun729/NotesChat/releases). The artifact `test-build-do-not-install` of each run is only for checking: it is signed with a new debug key each time, so Android refuses to install it over another build. On `main`, a new `versionName` is also signed with the owner's key and published under Releases.

@@ -328,6 +328,7 @@ class ScreenTest {
         again.answerAlarm(two.id, "c", set = true) // Its time has passed.
         again.answerAlarm(two.id, "b", set = true)
         compose.waitUntil(10_000) { again.messages.value.last().cards.filterIsInstance<Card.Alarm>().map { it.status } == listOf(dev.noteschat.core.ProposalStatus.APPLIED, dev.noteschat.core.ProposalStatus.OUTDATED) }
+        compose.waitUntil(10_000) { shadow.peekNextStartedActivity() != null } // The card changes just before it is sent.
         assertEquals(listOf(1, 2), shadow.nextStartedActivity.getIntegerArrayListExtra("android.intent.extra.alarm.DAYS"))
         assertNull(shadow.nextStartedActivity)
     }
