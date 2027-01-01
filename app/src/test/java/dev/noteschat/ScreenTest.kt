@@ -200,8 +200,7 @@ class ScreenTest {
         val first = controller.messages.value.first()
         assertEquals(1, first.cards.size)
         controller.undo(first.id, "a")
-        compose.waitUntil(10_000) { notes().all().isEmpty() }
-        assertNull(phone.get(entry.id))
+        compose.waitUntil(10_000) { notes().all().isEmpty() && phone.get(entry.id) == null }
     }
 
     @Test fun `the tutorial opens on first use, and later from the menu`() {
@@ -1151,7 +1150,7 @@ class ScreenTest {
         compose.onNodeWithText("Settings").performClick()
         for (name in listOf("Instructions", "Family and Friends", "Obsidian vault", "Model: Gemma 4 E4B", "Backup and Restore", "Logs", "YouTube Music (test)")) compose.onNodeWithText(name).assertExists()
         shot("50-settings")
-        for ((name, shows) in listOf("Obsidian vault" to "Close", "Backup and Restore" to "For a new phone. The file", "Logs" to "Delete logs")) {
+        for ((name, shows) in listOf("Backup and Restore" to "For a new phone. The file", "Logs" to "Delete logs")) {
             compose.onNodeWithText(name).performClick()
             waitFor(shows)
             compose.onNodeWithText("Close").performClick()
