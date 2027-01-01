@@ -14,8 +14,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import dev.noteschat.ChatController
 import dev.noteschat.ModelState
+import dev.noteschat.Phone
 import dev.noteschat.core.Names
 import dev.noteschat.core.WithInstructions
 
@@ -54,6 +56,7 @@ internal fun AppTheme(content: @Composable () -> Unit) {
 @Composable
 fun NotesChatUi(controller: ChatController) {
     AppTheme {
+        val context = LocalContext.current
         var showNotes by rememberSaveable { mutableStateOf(false) }
         var openNote by rememberSaveable { mutableStateOf<Long?>(null) }
         var showInstructions by rememberSaveable { mutableStateOf(false) }
@@ -74,7 +77,7 @@ fun NotesChatUi(controller: ChatController) {
             val crop = cropping
             when {
                 crop != null -> CropScreen(
-                    crop.photo, crop.fromCamera, crop.drawn, controller::drawOnPhoto, controller::undoDrawing,
+                    crop.photo, crop.fromCamera, remember { Phone.hasPen(context) }, crop.drawn, controller::drawOnPhoto, controller::undoDrawing,
                     controller::turnPhoto, controller::usePhoto, controller::cancelCrop,
                 )
                 showNames -> NamesScreen(

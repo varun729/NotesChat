@@ -57,11 +57,12 @@ import dev.noteschat.core.CropBox
 import dev.noteschat.core.PenStroke
 import kotlinx.coroutines.CancellationException
 
-/** Two steps: the user chooses the part of a photo to keep, and can then draw on that part with the S Pen. [onUse] also gets whether to read the text. */
+/** Two steps: the user chooses the part of a photo to keep, and can then draw on that part. If [penOnly], that takes the S Pen, and else a finger will do. [onUse] also gets whether to read the text. */
 @Composable
 internal fun CropScreen(
     photo: Bitmap,
     fromCamera: Boolean,
+    penOnly: Boolean,
     drawn: List<PenStroke>,
     onDraw: (PenStroke) -> Unit,
     onUndo: () -> Unit,
@@ -86,11 +87,11 @@ internal fun CropScreen(
     Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
         Column(Modifier.safeDrawingPadding().fillMaxSize()) {
             Text(
-                if (drawing) "Draw with the S Pen, if you like" else "Drag the corners to the part that you want",
+                if (drawing) "Draw with ${if (penOnly) "the S Pen" else "your finger"}, if you like" else "Drag the corners to the part that you want",
                 Modifier.fillMaxWidth().padding(16.dp),
                 style = MaterialTheme.typography.bodyLarge,
             )
-            Box(Modifier.weight(1f).fillMaxWidth()) { if (drawing) Drawing(photo, box, drawn, color, onDraw) else Crop(photo, box, drawn) { box = it } }
+            Box(Modifier.weight(1f).fillMaxWidth()) { if (drawing) Drawing(photo, box, penOnly, drawn, color, onDraw) else Crop(photo, box, drawn) { box = it } }
             if (drawing) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 for (one in PenStroke.Color.entries) PenColor(one, one == color) { color = one }
                 Spacer(Modifier.weight(1f))
@@ -124,10 +125,10 @@ private fun PenColor(color: PenStroke.Color, chosen: Boolean, onChoose: () -> Un
     }
 }
 
-/** Calls back with each line that the S Pen draws. Fingers, and a hand that rests on the screen, do nothing. */
-private suspend fun PointerInputScope.detectPen(onMove: (List<Offset>) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit) = awaitPointerEventScope {
+/** Calls back with each line that is drawn. If [penOnly], fingers and a hand that rests on the screen do nothing. */
+private suspend fun PointerInputScope.detectLines(penOnly: Boolean, onMove: (List<Offset>) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit) = awaitPointerEventScope {
     while (true) {
-        val down = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.type == PointerType.Stylus && it.changedToDown() } ?: continue
+        val down = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { (!penOnly || it.type == PointerType.Stylus) && it.changedToDown() } ?: continue
         down.consume()
         onMove(listOf(down.position))
         try {
@@ -182,9 +183,9 @@ private fun Crop(photo: Bitmap, box: CropBox, drawn: List<PenStroke>, onBox: (Cr
     }
 }
 
-/** Only the chosen part, as large as it fits, for the S Pen. */
+/** Only the chosen part, as large as it fits, for drawing. */
 @Composable
-private fun Drawing(photo: Bitmap, box: CropBox, drawn: List<PenStroke>, color: PenStroke.Color, onDraw: (PenStroke) -> Unit) {
+private fun Drawing(photo: Bitmap, box: CropBox, penOnly: Boolean, drawn: List<PenStroke>, color: PenStroke.Color, onDraw: (PenStroke) -> Unit) {
     val image = remember(photo) { photo.asImageBitmap() }
     val (x, y, w, h) = remember(photo, box) { box.pixels(photo.width, photo.height) }
     val pen by rememberUpdatedState(color)
@@ -192,7 +193,8 @@ private fun Drawing(photo: Bitmap, box: CropBox, drawn: List<PenStroke>, color: 
     var line by remember(photo) { mutableStateOf(emptyList<PenStroke.Point>()) }
     Canvas(
         AREA.semantics { contentDescription = "Photo to draw on" }.pointerInput(photo, box) {
-            detectPen(
+            detectLines(
+                penOnly,
                 onMove = { points ->
                     val frame = frame(w, h, size.width.toFloat(), size.height.toFloat())
                     line = line + points.map { PenStroke.point((it.x - frame.left) / frame.width, (it.y - frame.top) / frame.height) }

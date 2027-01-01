@@ -62,6 +62,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import dev.noteschat.core.ProposalStatus
 import dev.noteschat.data.canUndo
+import dev.noteschat.ui.CropScreen
+import androidx.compose.ui.test.performTouchInput
 import org.robolectric.shadows.ShadowEnvironment
 
 /** The real screens, controller and database. Only the model is missing. */
@@ -760,7 +762,79 @@ class ScreenTest {
         compose.waitUntil(10_000) { notes().all().isEmpty() }
     }
 
+    @Test fun `without a pen, a finger draws`() {
+        val picture = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFFEF7A.toInt()) }
+        var drawn by mutableStateOf(emptyList<PenStroke>())
+        compose.setContent { AppTheme { CropScreen(picture, false, Phone.hasPen(context), drawn, { drawn = drawn + it }, {}, {}, { _, _ -> }, {}) } }
+        compose.onNodeWithText("Next").performClick()
+        waitFor("Draw with your finger")
+        compose.onNodeWithContentDescription("Photo to draw on").performTouchInput {
+            down(center)
+            moveBy(androidx.compose.ui.geometry.Offset(60f, 0f))
+            moveBy(androidx.compose.ui.geometry.Offset(0f, 60f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(3, drawn.single().points.size)
+    }
+
+    @Test fun `a backup moves instructions, names and settings, and only adds`() {
+        val file = File(context.cacheDir, "backup.json")
+        val uri = android.net.Uri.fromFile(file)
+        file.createNewFile()
+        val old = ChatController(context)
+        old.saveInstructions("Keep milk in the shopping list\nAnswer briefly")
+        old.saveNames("Ishaan, Zoya")
+        old.useReasoning(false)
+        old.useEarlierMessages(true)
+        old.saveBackup(uri)
+        compose.waitUntil(10_000) { old.backupState.value.startsWith("Saved") }
+        // As on a phone that has some already.
+        old.saveInstructions("answer briefly\nWrite dates in words")
+        old.saveNames("Meher")
+        old.useReasoning(true)
+        old.useEarlierMessages(false)
+        val controller = ChatController(context)
+        compose.setContent { AppTheme { dev.noteschat.ui.BackupDialog(controller) {} } }
+        waitFor("Save a backup")
+        shot("34-backup")
+        controller.openBackup(uri)
+        waitFor("2 instructions, 2 names")
+        assertEquals("answer briefly\nWrite dates in words", controller.instructions.value) // Nothing before the answer.
+        shot("35-restore")
+        compose.onNodeWithText("Restore").performClick()
+        waitFor("Restored.")
+        assertEquals("answer briefly\nWrite dates in words\nKeep milk in the shopping list", controller.instructions.value)
+        assertEquals(listOf("Meher", "Ishaan", "Zoya"), controller.names.value.lines())
+        assertEquals(false to true, controller.reasoning.value to controller.useEarlier.value)
+        assertEquals(controller.instructions.value, ChatController(context).instructions.value)
+        file.writeText("{\"app\": \"Other\"}")
+        controller.openBackup(uri)
+        waitFor("not a backup of Notes Chat")
+        val full = "x".repeat(1190)
+        assertEquals(full to 1, dev.noteschat.data.Backup.addRules(full, "Answer in Hindi please"))
+    }
+
+    @Test fun `only a Xiaomi phone gets the hint about its settings, and only once`() {
+        fun hint() = ChatController(context).backgroundHint.value
+        assertEquals(false, hint())
+        org.robolectric.shadows.ShadowBuild.setManufacturer("Xiaomi")
+        val controller = ChatController(context)
+        controller.pretend(ModelState.Failed("no model in a test"))
+        compose.setContent { NotesChatUi(controller) }
+        compose.onNodeWithText("Change that").performClick()
+        waitFor("No restrictions")
+        shot("36-background")
+        compose.onNodeWithText("Close").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Change that").assertDoesNotExist()
+        assertEquals(false, hint())
+        compose.onNodeWithContentDescription("More").performClick()
+        waitFor("Keep the app running")
+    }
+
     @Test fun `a photo is first cropped with a finger and then drawn on with the pen`() {
+        org.robolectric.Shadows.shadowOf(context.packageManager).setSystemFeature("com.sec.feature.spen_usp", true)
         val picture = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFFEF7A.toInt()) }
         val file = File(context.cacheDir, "shared.png").apply { outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         val controller = ChatController(context)

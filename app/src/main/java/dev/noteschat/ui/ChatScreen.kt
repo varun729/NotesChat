@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.noteschat.ChatController
 import dev.noteschat.ModelState
+import dev.noteschat.Phone
 import dev.noteschat.R
 import dev.noteschat.core.AlarmForm
 import dev.noteschat.core.Card
@@ -114,6 +115,13 @@ fun ChatScreen(
     if (showYouTube) YouTubeDialog { showYouTube = false }
     var showLogs by rememberSaveable { mutableStateOf(false) }
     if (showLogs) LogsDialog(controller) { showLogs = false }
+    var showBackup by rememberSaveable { mutableStateOf(false) }
+    if (showBackup) BackupDialog(controller) { showBackup = false }
+    var showBackground by rememberSaveable { mutableStateOf(false) }
+    if (showBackground) BackgroundDialog {
+        showBackground = false
+        controller.dismissBackgroundHint()
+    }
     var showVault by remember { mutableStateOf(false) }
     val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {} // The app works the same without it.
     LaunchedEffect(model is ModelState.Ready) {
@@ -187,6 +195,21 @@ fun ChatScreen(
                             },
                         )
                         DropdownMenuItem(
+                            text = { Text("Back up and restore") },
+                            enabled = !busy,
+                            onClick = {
+                                menu = false
+                                showBackup = true
+                            },
+                        )
+                        if (Phone.isXiaomi) DropdownMenuItem(
+                            text = { Text("Keep the app running") },
+                            onClick = {
+                                menu = false
+                                showBackground = true
+                            },
+                        )
+                        DropdownMenuItem(
                             text = { Text("YouTube Music (test)") },
                             onClick = {
                                 menu = false
@@ -222,6 +245,8 @@ fun ChatScreen(
                     Messages(messages, busy, controller, onOpenNote, Modifier.weight(1f).fillMaxWidth(), loading = state !is ModelState.Ready)
                     ModelLine(state, onRetry = controller::onForeground)
                     notice?.let { NoticeLine(it, controller::dismissModelNotice) }
+                    val hint by controller.backgroundHint.collectAsState()
+                    if (hint) BackgroundLine(onShow = { showBackground = true }, onDismiss = controller::dismissBackgroundHint)
                     LeftNotesLine(controller, busy)
                     if (state is ModelState.Ready) MeaningLine(controller)
                     if (state is ModelState.Ready) CalendarLine(controller)
@@ -328,6 +353,35 @@ private fun NoticeLine(text: String, onDismiss: () -> Unit) {
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = onDismiss) { Text("OK") }
     }
+}
+
+/** Some phones close every app that the user has left, and then the model has to load again. */
+@Composable
+private fun BackgroundLine(onShow: () -> Unit, onDismiss: () -> Unit) {
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("This phone may close the app when you leave it, and then the model loads again.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = onShow) { Text("Change that") }
+        TextButton(onClick = onDismiss) { Text("Not now") }
+    }
+}
+
+@Composable
+private fun BackgroundDialog(onClose: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Keep the app running") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Xiaomi phones close apps in the background to save power. Two settings on the app's page allow this one to stay:")
+                Text("1. Switch on \"Autostart\" (on some versions \"Background autostart\").")
+                Text("2. Under \"Battery saver\", choose \"No restrictions\".")
+                Text("The names can differ a little. The model keeps several GB of memory while it is loaded, so the phone may still close the app when memory runs out.")
+            }
+        },
+        confirmButton = { TextButton(onClick = { runCatching { context.startActivity(Phone.settings(context)) } }) { Text("Open settings") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
 }
 
 /** After a vault is chosen, offers to move the notes that were kept in the app until then. */

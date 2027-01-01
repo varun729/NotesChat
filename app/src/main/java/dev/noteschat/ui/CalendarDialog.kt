@@ -56,7 +56,7 @@ internal fun CalendarDialog(controller: ChatController, onClose: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (val s = state) {
                     CalendarState.Off, CalendarState.NotAllowed -> {
-                        Text("Things with a day or time then go in your notes and your calendar. Samsung Calendar shows them and alerts you.")
+                        Text("Things with a day or time then go in your notes and your calendar. Your calendar app shows them and alerts you.")
                         Text("The app looks at the calendars that are switched on there, and adds only to one named ${Entry.NAME}. If that one is in a Google account, Google gets the title, time and place of each entry, and nothing else from your notes.")
                         if (refused) {
                             Text("Android did not give the permission. You can allow Calendar in the app's settings.", color = MaterialTheme.colorScheme.error)
@@ -70,12 +70,12 @@ internal fun CalendarDialog(controller: ChatController, onClose: () -> Unit) {
                         Text("There is no calendar named ${Entry.NAME} on this phone yet.", fontWeight = FontWeight.SemiBold)
                         Text("1. In a browser, open calendar.google.com with your Google account. On a phone, use the desktop version of the page.")
                         Text("2. Next to \"Other calendars\", choose +, then \"Create new calendar\", and name it ${Entry.NAME}.")
-                        Text("3. In Samsung Calendar, make sure that it is switched on under this account. Syncing can take a few minutes.")
+                        Text("3. In your calendar app, make sure that it is switched on under this account. Syncing can take a few minutes.")
                         Button(onClick = controller::checkCalendar) { Text("Look again") }
                     }
                     is CalendarState.Ready -> {
                         Text("Connected to ${Entry.NAME}${if (s.account.isEmpty()) "" else " in ${s.account}"}.")
-                        if (!s.shown) Text("It is switched off in Samsung Calendar, so you get no alerts. Switch it on there.", color = MaterialTheme.colorScheme.error)
+                        if (!s.shown) Text("It is switched off in your calendar app, so you get no alerts. Switch it on there.", color = MaterialTheme.colorScheme.error)
                         if (which != LocalModel.GEMMA) Text("${which.title} can't use the calendar. Choose ${LocalModel.GEMMA.title} under Model.", color = MaterialTheme.colorScheme.error)
                         Text("Try \"dentist on Tuesday at 4\", \"remind me tomorrow at 11 to call the bank\" or \"what's on this week?\"")
                     }
@@ -98,7 +98,7 @@ internal fun CalendarLine(controller: ChatController) {
     if (show) CalendarDialog(controller) { show = false }
     val text = when {
         state == CalendarState.Missing -> "The calendar ${Entry.NAME} is not on this phone, so nothing goes in the calendar."
-        (state as? CalendarState.Ready)?.shown == false -> "The calendar ${Entry.NAME} is switched off in Samsung Calendar, so there are no alerts."
+        (state as? CalendarState.Ready)?.shown == false -> "The calendar ${Entry.NAME} is switched off in your calendar app, so there are no alerts."
         state == CalendarState.NotAllowed -> "The calendar permission is off, so nothing goes in the calendar."
         state == CalendarState.Off && offer -> "Notes Chat can put events and reminders in your calendar."
         else -> return

@@ -7,7 +7,7 @@ A chat interface to your notes, with a language model running on the phone: Gemm
 - **Edits, renames and deletions** appear as a card showing the exact text affected. Nothing happens until you tap the button or type "yes".
 - **Questions** are answered from your notes.
 - **Dates:** "tomorrow" is saved with its date. Lines with a weekday get the day they were noted.
-- **Calendar and reminders:** once connected, "dentist on Tuesday at 4" or "remind me tomorrow at 11 to call the bank" goes in a note and in your calendar, which Samsung Calendar shows and alerts for.
+- **Calendar and reminders:** once connected, "dentist on Tuesday at 4" or "remind me tomorrow at 11 to call the bank" goes in a note and in your calendar, which your calendar app shows and alerts for.
 - **Speech:** tap the microphone and talk in Hindi, English or a mix, for up to three minutes. The words appear in the input box in Roman letters. Nothing is used until you have checked them and tapped Send.
 - **Voice recordings:** while listening, turn on *Keep the recording, up to 30 seconds*. The sound is stored with the note you send and can be played from it.
 - **Instructions:** say something like "from now on, all my todo tasks should go in one note", or open *Instructions* in the menu. They apply to every later message. "Add a rule: ..." only ever adds below the others. "Reorganise my rules into one paragraph" suggests a new wording, which replaces the old one once you confirm it.
@@ -78,11 +78,11 @@ On 52 new lines (English, Hindi and Hinglish) that were not used to choose the l
 
 ## Calendar and reminders
 
-Optional, and only with Gemma. The app has no alerts of its own: it writes to Android's calendar storage, and Samsung Calendar (or any calendar app) shows the entries, alerts, and syncs them with Google.
+Optional, and only with Gemma. The app has no alerts of its own: it writes to Android's calendar storage, and your calendar app shows the entries, alerts, and syncs them with Google.
 
-**Set up once:** create a calendar named exactly `Notes Chat` at [calendar.google.com](https://calendar.google.com) in a browser, because Android apps can't create one in a Google account. Check in Samsung Calendar that it is switched on. Then choose *Calendar and reminders* in the app's menu and allow access.
+**Set up once:** create a calendar named exactly `Notes Chat` at [calendar.google.com](https://calendar.google.com) in a browser, because Android apps can't create one in a Google account. Check in your calendar app that it is switched on. Then choose *Calendar and reminders* in the app's menu and allow access.
 
-- The app writes only to the calendar named `Notes Chat`. If that one is switched off in Samsung Calendar, Android gives no alerts for it, and the app says so. It reads the others that are switched on, to answer questions such as "am I free on Monday?".
+- The app writes only to the calendar named `Notes Chat`. If that one is switched off in your calendar app, Android gives no alerts for it, and the app says so. It reads the others that are switched on, to answer questions such as "am I free on Monday?".
 - **Events** last an hour unless you say otherwise, with an alert 30 minutes before. **Reminders** alert at their time, or at 9:00 if you gave only a day. A day without a time makes an all-day event, with an alert the day before.
 - The note gets the date and the words "calendar entry created", for example `Dentist Tuesday at 4 (Tue 29 Dec 2026, 4:00 pm, calendar entry created)`. That is written only after the entry exists. Lines go in the note that your instructions name or that fits, or in "Reminders".
 - Adding happens immediately, and one *Undo* takes back both. Moving, cancelling or marking done (✓) is one confirmation for both. If either has changed since, neither is touched. The note is changed first, because it can be put back exactly if the calendar then fails.
@@ -184,7 +184,7 @@ Tap the camera in the input box to take a photo or choose one from the gallery, 
 - Hindi in Devanagari, Hindi in Latin letters and English all stay as they are written. Only Devanagari digits become ordinary ones, so that dates and phone numbers work.
 - The text is saved in the words that you sent. If the model wants to write it differently, the app saves your text instead, and lines that the model leaves out are added below.
 - What a photo says is only ever saved. It can't delete, change or set anything.
-- After the crop comes a second step, where the S Pen can draw on the chosen part in red or white. Fingers do not draw. *Back* returns to the crop and keeps the drawing, and *Undo* takes back the last line. The drawing becomes part of the photo in the note, and Gemma reads the photo with it. A photo in the gallery stays as it was.
+- After the crop comes a second step, where the S Pen can draw on the chosen part in red or white. On a phone without an S Pen, a finger draws. *Back* returns to the crop and keeps the drawing, and *Undo* takes back the last line. The drawing becomes part of the photo in the note, and Gemma reads the photo with it. A photo in the gallery stays as it was.
 - The cropped photo, at most 2,000 pixels long and without the place where it was taken, goes in the folder `Images` of the vault, and the note gets a line such as `![[Photo 2026-12-28 225700.jpg]]`. As with recordings, a photo is deleted only after you confirm that deletion itself.
 - This model file sees a picture at about 700 by 930 pixels, so a close crop helps with small text.
 - Photos are read on the GPU. If that fails once, the CPU does it from then on.
@@ -203,6 +203,12 @@ The app always stores the instructions, the names for speech, the settings, the 
 - The vault must be in device storage. Obsidian's own app storage can't be reached by other apps.
 - The app needs Android's "All files access" to reach the vault. It reads only the vault you choose.
 - Renaming a note here does not update links to it in other notes. Rename in Obsidian when that matters.
+
+## Moving to another phone
+
+*Back up and restore* in the menu saves the instructions, the names for speech and the settings to one file. On the new phone, the same dialog shows what a file holds and adds what is missing after you confirm. It never removes anything. Notes, photos and recordings are in the vault, which you copy as a folder. The calendar comes back with the Google account. The chat and the model are not moved.
+
+Xiaomi phones close apps in the background. There, the app shows once which two settings prevent that, and *Keep the app running* in the menu shows it again.
 
 ## How the model is run
 

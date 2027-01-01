@@ -38,6 +38,7 @@ import dev.noteschat.core.Speech
 import dev.noteschat.core.VaultNotes
 import dev.noteschat.core.WithInstructions
 import dev.noteschat.core.describe
+import dev.noteschat.data.Backup
 import dev.noteschat.data.ChatMessage
 import dev.noteschat.data.canUndo
 import dev.noteschat.data.contextOf
@@ -706,6 +707,85 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             appLogs.delete()
             _logs.value = "Deleted."
         }
+    }
+
+    // Backup
+
+    private val _backupState = MutableStateFlow("")
+    val backupState: StateFlow<String> = _backupState.asStateFlow()
+    private val _foundBackup = MutableStateFlow<Backup?>(null)
+
+    /** What a chosen file holds. Nothing is restored before the user agrees. */
+    val foundBackup: StateFlow<Backup?> = _foundBackup.asStateFlow()
+
+    fun startBackup() {
+        if (_foundBackup.value == null) _backupState.value = ""
+    }
+
+    fun saveBackup(uri: Uri) {
+        scope.launch {
+            _backupState.value = "Saving\u2026"
+            _backupState.value = try {
+                val backup = Backup(_instructions.value, _names.value, _reasoning.value, _keepRecording.value, _useEarlier.value, java.time.LocalDate.now().format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)))
+                checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(backup.encode().toByteArray()) }
+                // Read again, because this file may be all that is left of the old phone.
+                check(readBackup(uri) == backup) { "The file is not complete" }
+                "Saved and checked. Copy the file to your new phone."
+            } catch (e: Exception) {
+                Log.e(TAG, "The backup was not saved", e)
+                "The backup was not saved: ${e.message}"
+            }
+        }
+    }
+
+    private fun readBackup(uri: Uri): Backup? =
+        checkNotNull(context.contentResolver.openInputStream(uri)).use { it.readNBytes(Backup.MAX_BYTES) }.let { Backup.decode(String(it)) }
+
+    fun openBackup(uri: Uri) {
+        scope.launch {
+            _backupState.value = ""
+            try {
+                _foundBackup.value = readBackup(uri)
+                if (_foundBackup.value == null) _backupState.value = "This is not a backup of Notes Chat. Its name starts with \"NotesChat-backup\"."
+            } catch (e: Exception) {
+                Log.e(TAG, "The backup was not opened", e)
+                _backupState.value = "The file could not be opened: ${e.message}"
+            }
+        }
+    }
+
+    fun dropBackup() {
+        _foundBackup.value = null
+    }
+
+    /** Call only after the user confirmed it. Adds what is missing and takes nothing away. */
+    fun restoreBackup() {
+        val backup = _foundBackup.value ?: return
+        _foundBackup.value = null
+        val left = synchronized(instructionStore) {
+            val (all, left) = Backup.addRules(instructionStore.text, backup.instructions)
+            if (all != instructionStore.text) instructionStore.text = all
+            left
+        }
+        saveNames(_names.value + "\n" + backup.names)
+        if (_reasoning.value != backup.reasoning) useReasoning(backup.reasoning)
+        keepRecording(backup.keepRecording)
+        useEarlierMessages(backup.useEarlier)
+        _backupState.value = "Restored." + when (left) {
+            0 -> ""
+            1 -> " 1 instruction had no room and was left out."
+            else -> " $left instructions had no room and were left out."
+        } + if (_vault.value == null) " Next, choose your vault and connect your calendar in the menu." else ""
+    }
+
+    private val _backgroundHint = MutableStateFlow(Phone.isXiaomi && settings.getBoolean(BACKGROUND_HINT, true))
+
+    /** Whether to show how to keep this phone from closing the app. */
+    val backgroundHint: StateFlow<Boolean> = _backgroundHint.asStateFlow()
+
+    fun dismissBackgroundHint() {
+        settings.edit().putBoolean(BACKGROUND_HINT, false).apply()
+        _backgroundHint.value = false
     }
 
     fun checkCalendar() {
@@ -1795,6 +1875,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
         const val NAMES = "names"
         const val OFFER_MEANING = "offerMeaning"
         const val KEEP = "keep_recording"
+        const val BACKGROUND_HINT = "background_hint"
         const val DRAFT = "draft"
         const val LOADED = "loaded_models"
         const val LOAD_SECONDS = "load_seconds"
