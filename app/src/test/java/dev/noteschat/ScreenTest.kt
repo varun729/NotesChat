@@ -63,6 +63,8 @@ import org.robolectric.annotation.GraphicsMode
 import dev.noteschat.core.ProposalStatus
 import dev.noteschat.data.canUndo
 import dev.noteschat.ui.CropScreen
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performTouchInput
 import org.robolectric.shadows.ShadowEnvironment
 
@@ -1148,7 +1150,7 @@ class ScreenTest {
         waitFor("Consolidate notes")
         assertEquals(0, compose.onAllNodesWithText("Logs").fetchSemanticsNodes().size)
         compose.onNodeWithText("Settings").performClick()
-        for (name in listOf("Instructions", "Family and Friends", "Obsidian vault", "Model: Gemma 4 E4B", "Backup and Restore", "Logs", "YouTube Music (test)")) compose.onNodeWithText(name).assertExists()
+        for (name in listOf("Instructions", "Family and Friends", "Obsidian vault", "Model: Gemma 4 E4B", "Backup and Restore", "Logs", "YouTube Music (test)", "Check for updates")) compose.onNodeWithText(name).assertExists()
         shot("50-settings")
         for ((name, shows) in listOf("Backup and Restore" to "For a new phone. The file", "Logs" to "Delete logs")) {
             compose.onNodeWithText(name).performClick()
@@ -1161,6 +1163,27 @@ class ScreenTest {
         compose.onNodeWithText("Family and Friends").assertExists()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("More").assertExists()
+    }
+
+    @Test fun `updating is offered only if there is a newer version`() {
+        var newest = "0.1"
+        val updates = dev.noteschat.data.Updates(context, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO), open = { url ->
+            object : java.net.HttpURLConnection(java.net.URI(url).toURL()) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getResponseCode() = 200
+                override fun getInputStream() = """{"tag_name":"v$newest","assets":[{"name":"a.apk","size":23000000,"digest":"sha256:${"a".repeat(64)}","browser_download_url":"https://github.com/varun729/NotesChat/releases/download/v$newest/a.apk"}]}""".byteInputStream()
+            }
+        })
+        compose.setContent { AppTheme { dev.noteschat.ui.UpdateDialog(updates) {} } }
+        waitFor("This is the newest version.")
+        compose.onNodeWithText("Update").assertIsNotEnabled()
+        newest = "99.0"
+        compose.onNodeWithText("Check again").performClick()
+        waitFor("Version 99.0 is available (23 MB).")
+        compose.onNodeWithText("Update").assertIsEnabled()
+        shot("51-update")
     }
 
     @Test fun `only the first load is called a preparation`() {

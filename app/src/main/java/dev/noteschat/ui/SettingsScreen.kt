@@ -27,7 +27,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.Role
 import dev.noteschat.ChatController
 
-private enum class Shown { VAULT, MODEL, BACKUP, LOGS, YOUTUBE }
+private enum class Shown { VAULT, MODEL, BACKUP, LOGS, YOUTUBE, UPDATE }
 
 /** What is set once and then rarely needed, so that the menu stays short. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,6 +48,7 @@ internal fun SettingsScreen(controller: ChatController, onInstructions: () -> Un
         Shown.BACKUP -> BackupDialog(controller) { shown = null }
         Shown.LOGS -> LogsDialog(controller) { shown = null }
         Shown.YOUTUBE -> YouTubeDialog { shown = null }
+        Shown.UPDATE -> UpdateDialog(controller.updates) { shown = null }
         null -> Unit
     }
     Scaffold(topBar = { TopAppBar(title = { Text("Settings") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
@@ -59,6 +60,7 @@ internal fun SettingsScreen(controller: ChatController, onInstructions: () -> Un
             Setting("Backup and Restore", "Instructions, names and settings, for a new phone", enabled = !busy) { shown = Shown.BACKUP }
             Setting("Logs", "Save or delete what the app recorded about its work") { shown = Shown.LOGS }
             Setting("YouTube Music (test)", "Sign in and list your playlists") { shown = Shown.YOUTUBE }
+            Setting("Check for updates", "You have version ${controller.updates.installed}", enabled = !busy) { shown = Shown.UPDATE }
         }
     }
 }

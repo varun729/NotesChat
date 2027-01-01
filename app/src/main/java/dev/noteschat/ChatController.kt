@@ -49,6 +49,7 @@ import dev.noteschat.data.contextOf
 import dev.noteschat.data.startsTask
 import dev.noteschat.data.NotesDb
 import dev.noteschat.data.PhoneCalendar
+import dev.noteschat.data.Updates
 import dev.noteschat.llm.GemmaEngine
 import dev.noteschat.llm.LocalModel
 import dev.noteschat.llm.MeaningEngine
@@ -135,6 +136,7 @@ sealed interface CalendarState {
 class ChatController(private val context: Context, private val appLogs: AppLogs = AppLogs(context)) {
     /** One failed task must not end the app. The user sees that nothing happened, and the log says why. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.e(TAG, "A task failed", e) })
+    val updates = Updates(context, scope)
     private val db = NotesDb(context)
     private val settings = context.getSharedPreferences("notes", Context.MODE_PRIVATE).also {
         // Nothing is stored only if the app was never used. After an update, the tutorial stays in the menu.

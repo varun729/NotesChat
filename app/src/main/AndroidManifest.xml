@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Used for the model downloads, and for YouTube if the user connects it. -->
+    <!-- Used for the model downloads, for updates when the user checks for them, and for YouTube if the user connects it. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Used only while the user is speaking a note. The sound is stored only if the user asks to keep it, and never sent. -->
@@ -18,6 +18,11 @@
 
     <!-- Lets the app send an alarm to the clock, after the user confirms it. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+
+    <!-- Lets the app hand a newer version of itself to Android, which asks the user before it installs it. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:ignore="RequestInstallPackagesPolicy" />
 
     <!-- Used only if the user connects the calendar. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
@@ -56,7 +61,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Only for the camera app, and only for the one photo that it takes for this app. -->
+        <!-- For the camera app, only the one photo that it takes for this app. For the installer, only the new version of the app. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.photos"

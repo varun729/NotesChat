@@ -19,6 +19,10 @@ Get the newest `NotesChat-<version>.apk` from [Releases](https://github.com/varu
 
 When the app is opened for the first time, a tutorial of seven short pages shows what it can do. *Tutorial* in the menu opens it again.
 
+### Updates
+
+*Check for updates* in Settings asks GitHub for the latest release. *Update* works only if that is newer than the installed version. It downloads the APK file, checks that it is complete and signed with the same key, and hands it to Android, which asks before installing it. The app never checks by itself.
+
 ### Phones
 
 | Phone | State |
@@ -282,7 +286,7 @@ The model stays in memory while you use other apps, so the app is usually ready 
 
 ## Privacy
 
-Internet access is used only for the model downloads, and for YouTube if you connect it. If you connect a calendar that is in a Google account, Google gets the title, time and place of each entry through Android's own syncing, and nothing else from your notes. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off. If you move to a new phone with a direct transfer, Android may copy those notes, the chat, the instructions and the recordings to it. **Export** in the notes list shares the text of all notes, without the recordings. Uninstalling the app deletes the instructions, the chat, the models and any notes still in the app, but nothing in the vault.
+Internet access is used only for the model downloads, for updates when you check for them, and for YouTube if you connect it. If you connect a calendar that is in a Google account, Google gets the title, time and place of each entry through Android's own syncing, and nothing else from your notes. Recorded sound is never sent anywhere. It is stored only if you choose to keep the recording. Notes in a vault go wherever Obsidian syncs them. For notes kept in the app, cloud backup is off. If you move to a new phone with a direct transfer, Android may copy those notes, the chat, the instructions and the recordings to it. **Export** in the notes list shares the text of all notes, without the recordings. Uninstalling the app deletes the instructions, the chat, the models and any notes still in the app, but nothing in the vault.
 
 ## License
 
