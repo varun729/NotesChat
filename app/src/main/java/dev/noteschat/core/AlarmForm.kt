@@ -23,25 +23,29 @@ class AlarmForm(private val asker: Asker) {
         var label = ""
         var rest = false
         var often: String? = null
+        var repeats = repeats(message)
+        val named = DateCheck.weekdaysIn(message)
         val what = asker.interview(intro) { ask ->
             val what = Options.pick(ask, "What does the user want? set: a new alarm on the phone's clock, or to be woken up. cancel: change or remove an alarm. ask: know which alarms there are. other: anything else, such as a note.", listOf(SET, CANCEL, ASK, OTHER))
             if (what == SET) {
                 rest = Options.pick(ask, "Does the user also want something else, besides the alarm?", listOf("yes", "no")) == "yes"
-                if (repeats(message)) often = Options.pick(ask, "How often does the alarm ring?", listOf("every day", "Monday to Friday", "weekends", "certain days"))
+                // "On Sunday and Tuesday" is several days, but "on Sunday, I fly on Monday" is one.
+                if (!repeats && named.size > 1) repeats = Options.pick(ask, "Should the alarm ring on each of these days: ${named.joinToString { it.name.lowercase().replaceFirstChar(Char::uppercase) }}?", listOf("yes", "no")) == "yes"
+                if (repeats) often = Options.pick(ask, "How often does the alarm ring?", listOf("every day", "Monday to Friday", "weekends", "certain days"))
                 label = ask("What is the alarm for? Answer with 1 to 4 words from the message. If it does not say, answer: nothing")
             }
             what
         }
         return when (if (what == SET && changing.containsMatchIn(message)) CANCEL else what) {
-            SET -> alarm(message, now, often, clean(label, message), rest, newId)
+            SET -> alarm(message, now, repeats, often, clean(label, message), rest, newId)
             CANCEL -> AlarmAnswer("I can set alarms, but Android does not let me change or delete them. Please do that in the Clock app.")
             ASK -> AlarmAnswer("Android does not let me see your alarms. Please look in the Clock app.")
             else -> null
         }
     }
 
-    private suspend fun alarm(message: String, now: LocalDateTime, often: String?, label: String, rest: Boolean, newId: () -> String): AlarmAnswer {
-        val days = if (repeats(message)) days(message, often) ?: return AlarmAnswer("On which days should the alarm ring? $AGAIN", rest = rest) else emptyList()
+    private suspend fun alarm(message: String, now: LocalDateTime, repeats: Boolean, often: String?, label: String, rest: Boolean, newId: () -> String): AlarmAnswer {
+        val days = if (repeats) days(message, often) ?: return AlarmAnswer("On which days should the alarm ring? $AGAIN", rest = rest) else emptyList()
         val at = after(message, now) ?: run {
             val said = WhenForm(asker).fill(message, now)
             val time = said.time ?: return AlarmAnswer(ASK_TIME, rest = rest)
@@ -95,7 +99,7 @@ class AlarmForm(private val asker: Asker) {
         private val alarm = Regex("(?i)\\balarms?\\b|अलार्म|\\bwake me\\b|\\b(jaga|utha)a? ?(dena|do|dijiye|dijiyega)\\b|\\b(mujhe|muje) .*\\b(uthana|jagana)\\b|जगा ?(देना|दो)|उठा ?(देना|दो)")
         private val nothing = Regex("(?i)\\b(nothing|alarm|none|not said)\\b")
         // "6 am" or "subah" is no reason for an alarm.
-        private val onlyTime = Regex("(?i)\\b(wake|jaga\\w*|utha\\w*|noon|midnight|tonight|every|daily|roz|har|weekdays?|weekends?)\\b|^(morning|evening|night|subah|shaa?m|raat|dopahar)$")
+        private val onlyTime = Regex("(?i)\\b(wake|jaga\\w*|utha\\w*|noon|midnight|tonight|every|daily|roz|har|weekdays?|weekends?|recurring|repeat\\w*)\\b|^(mornings?|evenings?|night|subah|shaa?m|raat|dopahar)$")
         private val changing = Regex("(?i)^(please )?(change|move|shift|cancel|delete|remove|stop|turn off|switch off)\\b.{0,30}\\balarm|\\balarm\\b.{0,20}\\b(badal|hata|band kar|cancel kar)")
         private val weekdays = Regex("(?i)\\bweekdays?\\b|\\bworking days?\\b")
         private val weekend = Regex("(?i)\\bweekends?\\b")
@@ -109,12 +113,14 @@ class AlarmForm(private val asker: Asker) {
 
         private const val DAY_NAME = "(mon|tue|wed|thu|fri|sat|sun)[a-z]*"
         private val dayRange = Regex("(?i)\\b$DAY_NAME ?(to|till|through|se|-|–) ?$DAY_NAME\\b")
-        private val except = Regex("(?i)\\b(except|but not|chh?od ?(?:kar|ke)|siv[ae]y?)\\b")
+        private val except = Regex("(?i)\\b(except|but not|not (?:on )?(?=$DAY_NAME)|chh?od ?(?:kar|ke)|siv[ae]y?)\\b")
 
         /** "At 6 and 7 am" are two alarms. */
         private val more = Regex("(?i)\\d ?(am|pm|baje)? ?(and|aur|,|&) ?\\d{1,2}(:\\d\\d)? ?(am|pm|baje)")
 
-        private fun repeats(message: String) = DateCheck.repeats(message) || dayRange.containsMatchIn(message) || weekdays.containsMatchIn(message) || weekend.containsMatchIn(message)
+        private val recurs = Regex("(?i)\\brecur\\w*|\\brepeat(s|ed|edly)?\\b|\\b(never ends?)\\b")
+
+        private fun repeats(message: String) = DateCheck.repeats(message) || recurs.containsMatchIn(message) || dayRange.containsMatchIn(message) || weekdays.containsMatchIn(message) || weekend.containsMatchIn(message)
 
         /** "In 20 minutes" needs no model. */
         private fun after(message: String, now: LocalDateTime): LocalDateTime? {

@@ -63,6 +63,15 @@ class AlarmFormTest {
         assertEquals(DayOfWeek.entries, days("alarm every day at 6 am", "every day").days)
         assertEquals(listOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY), days("alarm every Mon and Fri at 6 am", "every day").days)
         assertEquals("6:00 am every Monday and Friday", AlarmForm.describe(days("alarm every Mon and Fri at 6 am", "every day"), now.toLocalDate()))
+        // From a log: this was taken for one alarm on Sunday.
+        val several = listOf(DayOfWeek.TUESDAY, DayOfWeek.THURSDAY, DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
+        val recurring = days("set an alarm for 6:30am on Sunday, Tuesday, Thursday, and Saturday mornings. This is a recurring alarm that never ends.", "certain days")
+        assertEquals(several, recurring.days)
+        assertEquals(listOf(DayOfWeek.SUNDAY), days("recurring alarm on Sunday at 6 am", "certain days").days)
+        assertEquals(DayOfWeek.entries - DayOfWeek.SUNDAY, days("alarm every day at 6 am, not on Sunday", "every day").days)
+        fun named(message: String, each: String) = read(message, set, "each of these days" to each, "How often" to "certain days", *time("6", "am"), "say a day" to "yes", "Which day" to "Monday")!!
+        assertEquals(listOf(DayOfWeek.TUESDAY, DayOfWeek.THURSDAY), named("alarm at 6 am on Tuesday and Thursday", "yes").card!!.days)
+        assertTrue(named("alarm at 6 am on Monday, I fly on Tuesday", "no").card?.days.orEmpty().isEmpty())
         val work = days("alarm at 6 am on weekdays", "weekends")
         assertEquals("6:00 am Monday to Friday", AlarmForm.describe(work, now.toLocalDate()))
         assertEquals(LocalDateTime.of(2026, 12, 28, 6, 0), work.at)

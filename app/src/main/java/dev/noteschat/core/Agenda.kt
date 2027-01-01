@@ -219,7 +219,7 @@ object DateCheck {
     private val monthDay = Regex("(?i)$FROM($MONTHS)\\.? (\\d{1,2})(?:st|nd|rd|th)?\\b$NOT_A_TIME")
     private const val SHORT_DAYS = "mon|tues?|wed|thu(?:rs?)?|fri|sat|sun"
     private val repeating = Regex(
-        "(?i)$FROM(?:daily(?! needs)|everyday|roz(?! se)|roj(?! se)|rozana|alternate days|(?:once|twice|thrice|\\d times) (?:a|every) (?:day|week|month)|(?:weekly|monthly|yearly) on|every \\d+(?:st|nd|rd|th)|(?:every|each) (?:$SHORT_DAYS)|" +
+        "(?i)$FROM(?:recurring|repeating|daily(?! needs)|everyday|roz(?! se)|roj(?! se)|rozana|alternate days|(?:once|twice|thrice|\\d times) (?:a|every) (?:day|week|month)|(?:weekly|monthly|yearly) on|every \\d+(?:st|nd|rd|th)|(?:every|each) (?:$SHORT_DAYS)|" +
             "(?:every|each|har) (?:other |single |alternate |working |few |two |three |four |six |second |third |do |teen |char |\\d+(?:st|nd|rd|th)? )?" +
             "(?:days?|weeks?|months?|years?|hours?|mornings?|evenings?|afternoons?|nights?|weekdays?|weekends?|$DAYS|$MONTHS|" +
             "din|hafte|mahine|saal|subah|shaa?m|raat)|(?:mon|tues|wednes|thurs|fri|satur|sun)days|" +

@@ -22,3 +22,11 @@ remind me at 6 to call Ravi|none
 set an alarm for 6 am and add milk to the shopping list|2026-12-28T06:00 rest
 mujhe kal 5 baje uthana, flight hai|2026-12-28T05:00
 alarm 5.40 am|2026-12-28T05:40
+set an alarm for 6:30am on Sunday, Tuesday, Thursday, and Saturday mornings. This is a recurring alarm that never ends.|2026-12-29T06:30 TUE,THU,SAT,SUN
+alarm at 6 am on Tuesday and Thursday|2026-12-29T06:00 TUE,THU
+recurring alarm at 7 am on Sunday|2027-01-03T07:00 SUN
+repeat an alarm at 5:45 am Monday, Wednesday, Friday|2026-12-28T05:45 MON,WED,FRI
+recurring alarm at 6 am|2026-12-28T06:00 MON,TUE,WED,THU,FRI,SAT,SUN
+mangalwar aur shaniwar ko subah 6 baje alarm laga do|2026-12-29T06:00 TUE,SAT
+alarm at 6 am on Monday, my flight on Tuesday is at noon|2026-12-28T06:00
+alarm every day at 6 am but not on Sunday|2026-12-28T06:00 MON,TUE,WED,THU,FRI,SAT
