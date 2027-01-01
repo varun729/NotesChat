@@ -63,6 +63,7 @@ import org.robolectric.annotation.GraphicsMode
 import dev.noteschat.core.ProposalStatus
 import dev.noteschat.data.canUndo
 import dev.noteschat.ui.CropScreen
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performTouchInput
@@ -1151,6 +1152,7 @@ class ScreenTest {
         assertEquals(0, compose.onAllNodesWithText("Logs").fetchSemanticsNodes().size)
         compose.onNodeWithText("Settings").performClick()
         for (name in listOf("Instructions", "Family and Friends", "Obsidian vault", "Model: Gemma 4 E4B", "Backup and Restore", "Logs", "YouTube Music (test)", "Check for updates")) compose.onNodeWithText(name).assertExists()
+        compose.onNodeWithText("Version ${controller.updates.installed}").assertExists().assertHasNoClickAction()
         shot("50-settings")
         for ((name, shows) in listOf("Backup and Restore" to "For a new phone. The file", "Logs" to "Delete logs")) {
             compose.onNodeWithText(name).performClick()

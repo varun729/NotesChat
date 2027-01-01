@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import dev.noteschat.ChatController
 
 private enum class Shown { VAULT, MODEL, BACKUP, LOGS, YOUTUBE, UPDATE }
@@ -52,15 +55,24 @@ internal fun SettingsScreen(controller: ChatController, onInstructions: () -> Un
         null -> Unit
     }
     Scaffold(topBar = { TopAppBar(title = { Text("Settings") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
-            Setting("Instructions", if (instructions.isBlank()) "No rules yet" else "Your rules for every message", onClick = onInstructions)
-            Setting("Family and Friends", "Names, spelt right when you speak", onClick = onNames)
-            Setting("Obsidian vault", vault?.trimEnd('/')?.substringAfterLast('/') ?: "None. Your notes are kept in the app", enabled = !busy) { shown = Shown.VAULT }
-            Setting("Model: ${which.title}", "Reasoning, exact numbers, or another model", enabled = !busy) { shown = Shown.MODEL }
-            Setting("Backup and Restore", "Instructions, names and settings, for a new phone", enabled = !busy) { shown = Shown.BACKUP }
-            Setting("Logs", "Save or delete what the app recorded about its work") { shown = Shown.LOGS }
-            Setting("YouTube Music (test)", "Sign in and list your playlists") { shown = Shown.YOUTUBE }
-            Setting("Check for updates", "You have version ${controller.updates.installed}", enabled = !busy) { shown = Shown.UPDATE }
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Setting("Instructions", if (instructions.isBlank()) "No rules yet" else "Your rules for every message", onClick = onInstructions)
+                Setting("Family and Friends", "Names, spelt right when you speak", onClick = onNames)
+                Setting("Obsidian vault", vault?.trimEnd('/')?.substringAfterLast('/') ?: "None. Your notes are kept in the app", enabled = !busy) { shown = Shown.VAULT }
+                Setting("Model: ${which.title}", "Reasoning, exact numbers, or another model", enabled = !busy) { shown = Shown.MODEL }
+                Setting("Backup and Restore", "Instructions, names and settings, for a new phone", enabled = !busy) { shown = Shown.BACKUP }
+                Setting("Logs", "Save or delete what the app recorded about its work") { shown = Shown.LOGS }
+                Setting("YouTube Music (test)", "Sign in and list your playlists") { shown = Shown.YOUTUBE }
+                Setting("Check for updates", "Get the latest version from GitHub", enabled = !busy) { shown = Shown.UPDATE }
+            }
+            Text(
+                "Version ${controller.updates.installed}",
+                Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
