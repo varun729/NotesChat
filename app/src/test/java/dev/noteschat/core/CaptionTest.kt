@@ -12,6 +12,8 @@ class CaptionTest {
             "ye ravi ki new cycle hai" to "Ye Ravi ki new cycle hai.",
             "i dont like this colour" to "I don't like this colour.",
             "we go to the zoo on sunday" to "We went to the zoo on Sunday.",
+            "this tree is fall down in yesterday storm" to "This tree fell down in yesterday's storm.",
+            "she was happy and she dont cry" to "She was happy, and she didn't cry.",
             "level b2 pillar 14 #car" to "Level B2, pillar 14 #car",
         )) assertEquals(new, Caption.parse(new, old))
         assertEquals("Blue sofa", Caption.parse("Caption: \"Blue sofa\"\n", "blue sofa"))

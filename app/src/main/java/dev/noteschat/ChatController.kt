@@ -1242,7 +1242,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
                 if (stopRequested) return@withModel
                 trying(foreground)
                 var answer = ""
-                val names = Names.known(Names.parse(_names.value), _instructions.value, store.all()).filter { NoteSearch.tokens(it).any { w -> w in NoteSearch.tokens(text) } }
+                val names = knownNames().filter { NoteSearch.tokens(it).any { w -> w in NoteSearch.tokens(text) } }
                 gemma.ask(listOf(Caption.question(text, names))) { _, all -> answer = all }
                 val new = Caption.parse(answer, text)
                 Log.i(TAG, "Caption of ${text.length} characters: ${if (new != null) "corrected" else if (answer.trim() == text) "was right" else "the answer was not used: $answer"}")
