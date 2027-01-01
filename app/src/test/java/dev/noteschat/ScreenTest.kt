@@ -80,6 +80,8 @@ class ScreenTest {
     @Before fun chooseVault() {
         File(vault, ".obsidian").mkdirs()
         choose(vault.path)
+        // The app itself has started before this, without any settings, which is a first use.
+        context.getSharedPreferences("notes", Context.MODE_PRIVATE).edit().putBoolean("tutorial_open", false).commit()
     }
 
     private fun choose(path: String?) = context.getSharedPreferences("notes", Context.MODE_PRIVATE).edit().putString("vault", path).commit()
@@ -203,7 +205,7 @@ class ScreenTest {
     }
 
     @Test fun `the tutorial opens on first use, and later from the menu`() {
-        choose(null)
+        context.getSharedPreferences("notes", Context.MODE_PRIVATE).edit().clear().commit()
         val controller = ChatController(context)
         controller.pretend(ModelState.Failed("no model in a test"))
         controller.onForeground()
@@ -229,7 +231,9 @@ class ScreenTest {
     }
 
     @Test fun `someone who has used the app before is not sent to the tutorial`() {
-        assertEquals(false, ChatController(context).tutorial.value) // The tests have a vault.
+        // An update from a version without the tutorial. The vault was chosen before.
+        context.getSharedPreferences("notes", Context.MODE_PRIVATE).edit().remove("tutorial_open").commit()
+        assertEquals(false, ChatController(context).tutorial.value)
     }
 
     @Test fun `the first use asks for the calendar once`() {
