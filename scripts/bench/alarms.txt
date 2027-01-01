@@ -30,3 +30,9 @@ recurring alarm at 6 am|2026-12-28T06:00 MON,TUE,WED,THU,FRI,SAT,SUN
 mangalwar aur shaniwar ko subah 6 baje alarm laga do|2026-12-29T06:00 TUE,SAT
 alarm at 6 am on Monday, my flight on Tuesday is at noon|2026-12-28T06:00
 alarm every day at 6 am but not on Sunday|2026-12-28T06:00 MON,TUE,WED,THU,FRI,SAT
+set an alarm for 7 am, call it yoga|2026-12-28T07:00|yoga
+alarm at 5 pm named school pickup|2026-12-28T17:00|school pickup
+wake me up at 5 for the gym|2026-12-28T05:00|gym
+kal subah 8 baje dawai lene ke liye alarm laga do|2026-12-28T08:00|dawai lene
+recurring alarm at 6:30 am on Tuesday and Thursday for tennis class|2026-12-29T06:30 TUE,THU|tennis class
+set an alarm for 9 am|2026-12-28T09:00|Morning alarm

@@ -28,14 +28,21 @@ class AlarmFormTest {
 
     @Test fun `an alarm waits for the user, for the next time the clock shows that hour`() {
         val answer = read("set an alarm for 6 am", set, *time("6", "am"))!!
-        assertEquals(Card.Alarm("a", LocalDateTime.of(2026, 12, 28, 6, 0), emptyList(), ""), answer.card)
+        assertEquals(Card.Alarm("a", LocalDateTime.of(2026, 12, 28, 6, 0), emptyList(), "Morning alarm"), answer.card)
         assertEquals("6:00 am tomorrow, Monday 28 December", AlarmForm.describe(answer.card!!, now.toLocalDate()))
         assertEquals(LocalDateTime.of(2026, 12, 27, 23, 0), read("alarm at 11 pm", set, *time("11", "pm"))!!.card!!.at)
     }
 
-    @Test fun `the label comes from the message or is left out`() {
+    @Test fun `the name comes from the message, or from the time`() {
         assertEquals("flight", runBlocking { AlarmForm(FakeAsker(set, *time("4", "am"), "also want" to "no", "alarm for" to "Flight.")).read("alarm at 4 am for my flight", now) { "a" } }!!.card!!.label.lowercase())
-        assertEquals("", runBlocking { AlarmForm(FakeAsker(set, *time("4", "am"), "also want" to "no", "alarm for" to "gym class")).read("alarm at 4 am", now) { "a" } }!!.card!!.label)
+        fun name(message: String, said: String, hour: String = "6", half: String = "am") =
+            runBlocking { AlarmForm(FakeAsker(set, *time(hour, half), "also want" to "no", "alarm for" to said)).read(message, now) { "a" } }!!.card!!.label
+        assertEquals("Morning alarm", name("alarm at 6 am", "gym class")) // Not in the message.
+        assertEquals("Gym", name("wake me up for the gym at 6", "wake up for the gym"))
+        assertEquals("Flight", name("mujhe 6 baje uthana, flight hai", "flight hai"))
+        assertEquals("Wake up", name("wake me at 6", "nothing"))
+        assertEquals("Afternoon alarm", name("alarm at 2 pm", "nothing", "2", "pm"))
+        assertEquals("Night alarm", name("alarm at 11 pm", "nothing", "11", "pm"))
     }
 
     @Test fun `what the clock can't do is said, not done wrongly`() {
@@ -50,9 +57,9 @@ class AlarmFormTest {
         assertNull(read("the fire alarm needs a battery", "What does the user want" to "other"))
     }
 
-    @Test fun `a time is not a label, and changing is not setting`() {
+    @Test fun `a time is not a name, and changing is not setting`() {
         for ((message, label) in listOf("alarm at 6 am" to "6 am", "subah 6 baje jaga dena" to "subah", "alarm for noon tomorrow" to "noon tomorrow", "wake me at 6" to "wake me"))
-            assertEquals(message, "", runBlocking { AlarmForm(FakeAsker(set, *time("6", "am"), "also want" to "no", "alarm for" to label)).read(message, now) { "a" } }!!.card!!.label)
+            assertEquals(message, if ("wake" in message || "jaga" in message) "Wake up" else "Morning alarm", runBlocking { AlarmForm(FakeAsker(set, *time("6", "am"), "also want" to "no", "alarm for" to label)).read(message, now) { "a" } }!!.card!!.label)
         for (m in listOf("change the alarm to 7", "alarm band kar do", "turn off my 6 am alarm")) assertNull(m, read(m, set, *time("7", "am"))!!.card)
     }
 

@@ -126,7 +126,7 @@ A dotted line in the chat marks where each new task starts. It appears when you 
 
 ## Alarms
 
-"Set an alarm for 6 am", "wake me in 20 minutes", "alarm at 6:30 on weekdays", "recurring alarm at 6 am on Tuesday and Thursday" or "subah 6 baje jaga dena" makes a card. *Set alarm* on it sends the alarm to the phone's Clock app. It waits for that tap because Android lets no app take an alarm back, see the alarms that exist, or change them. A single alarm can be at most 24 hours away, since Android passes on only the hour and minute. For later days the app suggests a calendar reminder.
+"Set an alarm for 6 am", "wake me in 20 minutes", "alarm at 6:30 on weekdays", "recurring alarm at 6 am on Tuesday and Thursday" or "subah 6 baje jaga dena" makes a card. *Set alarm* on it sends the alarm to the phone's Clock app. It also sends a name, which most Clock apps show: what the message says the alarm is for, or otherwise "Wake up" or "Morning alarm". It waits for that tap because Android lets no app take an alarm back, see the alarms that exist, or change them. A single alarm can be at most 24 hours away, since Android passes on only the hour and minute. For later days the app suggests a calendar reminder.
 
 `core/AlarmForm` finds out the details with short questions to the model, like `WhenForm`, so the chat's prompt does not get longer. There is no tool for alarms.
 

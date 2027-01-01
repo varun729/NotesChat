@@ -32,7 +32,7 @@ class AlarmForm(private val asker: Asker) {
                 // "On Sunday and Tuesday" is several days, but "on Sunday, I fly on Monday" is one.
                 if (!repeats && named.size > 1) repeats = Options.pick(ask, "Should the alarm ring on each of these days: ${named.joinToString { it.name.lowercase().replaceFirstChar(Char::uppercase) }}?", listOf("yes", "no")) == "yes"
                 if (repeats) often = Options.pick(ask, "How often does the alarm ring?", listOf("every day", "Monday to Friday", "weekends", "certain days"))
-                label = ask("What is the alarm for? Answer with 1 to 4 words from the message. If it does not say, answer: nothing")
+                label = ask("What is the alarm for? If the message gives the alarm a name, answer with that name. Otherwise answer with 1 to 4 words from the message. If it does not say, answer: nothing")
             }
             what
         }
@@ -58,7 +58,7 @@ class AlarmForm(private val asker: Asker) {
             "Android lets me set alarms only for the next 24 hours, and ${show(at)} is later. I can put a reminder in your calendar instead. Just ask: \"remind me on ${at.format(DAY)} at ${at.format(CLOCK).lowercase()}\".",
             rest = rest,
         )
-        return AlarmAnswer(if (DateCheck.times(message) > 1 || more.containsMatchIn(message)) "I can set one alarm at a time. Shall I set this one? Then ask for the other." else "Shall I set this alarm?", Card.Alarm(newId(), at, days, label), rest)
+        return AlarmAnswer(if (DateCheck.times(message) > 1 || more.containsMatchIn(message)) "I can set one alarm at a time. Shall I set this one? Then ask for the other." else "Shall I set this alarm?", Card.Alarm(newId(), at, days, label.ifEmpty { plainName(message, at.hour) }), rest)
     }
 
     private fun next(now: LocalDateTime, time: LocalTime, on: (DayOfWeek) -> Boolean): LocalDateTime =
@@ -80,8 +80,18 @@ class AlarmForm(private val asker: Asker) {
         }
     }
 
+    /** So that the clock shows a name for every alarm. */
+    private fun plainName(message: String, hour: Int) = when {
+        waking.containsMatchIn(message) -> "Wake up"
+        hour in 4..11 -> "Morning alarm"
+        hour in 12..16 -> "Afternoon alarm"
+        hour in 17..20 -> "Evening alarm"
+        else -> "Night alarm"
+    }
+
     private fun clean(label: String, message: String): String = label.lineSequence().first().trim().trim('"', '.', '*', '\'').take(40)
-        .takeUnless { it.isBlank() || nothing.containsMatchIn(it) || onlyTime.containsMatchIn(it) || it.any(Char::isDigit) || DateCheck.namesDay(it) || NoteSearch.covered(it, message) < 0.5 }.orEmpty()
+        .replace(around, "").trim()
+        .takeUnless { it.isBlank() || nothing.containsMatchIn(it) || onlyTime.containsMatchIn(it) || it.any(Char::isDigit) || DateCheck.namesDay(it) || NoteSearch.covered(it, message) < 0.5 }.orEmpty().replaceFirstChar(Char::uppercase)
 
     companion object {
         private const val SET = "set"
@@ -98,6 +108,10 @@ class AlarmForm(private val asker: Asker) {
 
         private val alarm = Regex("(?i)\\balarms?\\b|अलार्म|\\bwake me\\b|\\b(jaga|utha)a? ?(dena|do|dijiye|dijiyega)\\b|\\b(mujhe|muje) .*\\b(uthana|jagana)\\b|जगा ?(देना|दो)|उठा ?(देना|दो)")
         private val nothing = Regex("(?i)\\b(nothing|alarm|none|not said)\\b")
+        private val waking = Regex("(?i)\\b(wake|jaga\\w*|utha\\w*)\\b|जगा|उठा")
+
+        /** "Wake me up for the gym" and "flight hai" are about the gym and the flight. */
+        private val around = Regex("(?i)^(to )?wake( me)?( up)?( (for|to))?\\b|^(for )?(the|my|a|an) |^for | (hai|ke liye|ka|ki)$")
         // "6 am" or "subah" is no reason for an alarm.
         private val onlyTime = Regex("(?i)\\b(wake|jaga\\w*|utha\\w*|noon|midnight|tonight|every|daily|roz|har|weekdays?|weekends?|recurring|repeat\\w*)\\b|^(mornings?|evenings?|night|subah|shaa?m|raat|dopahar)$")
         private val changing = Regex("(?i)^(please )?(change|move|shift|cancel|delete|remove|stop|turn off|switch off)\\b.{0,30}\\balarm|\\balarm\\b.{0,20}\\b(badal|hata|band kar|cancel kar)")

@@ -757,7 +757,7 @@ private fun AlarmCard(card: Card.Alarm, onSet: () -> Unit, onCancel: () -> Unit,
     val colors = MaterialTheme.colorScheme
     CardFrame(colors.primary, "Alarm") {
         Text(AlarmForm.describe(card, LocalDate.now()), style = MaterialTheme.typography.titleMedium)
-        if (card.label.isNotEmpty()) Text(card.label)
+        if (card.label.isNotEmpty()) Text("Name: ${card.label}")
         when (card.status) {
             ProposalStatus.PENDING -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = onSet) { Text("Set alarm") }
