@@ -762,6 +762,60 @@ class ScreenTest {
         compose.waitUntil(10_000) { notes().all().isEmpty() }
     }
 
+    @Test fun `a finger draws too, but not while the pen is near`() {
+        val picture = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFFEF7A.toInt()) }
+        var drawn by mutableStateOf(emptyList<PenStroke>())
+        compose.setContent { AppTheme { CropScreen(picture, false, true, drawn, { drawn = drawn + it }, {}, {}, { _, _ -> }, {}) } }
+        compose.onNodeWithText("Next").performClick()
+        waitFor("Draw with the S Pen or a finger")
+        val area = compose.onNodeWithContentDescription("Photo to draw on").fetchSemanticsNode()
+        val view = (area.root as androidx.compose.ui.platform.ViewRootForTest).view
+        var now = android.os.SystemClock.uptimeMillis()
+        var began = now
+        fun event(pen: Boolean, action: Int, x: Float) {
+            now += 16
+            if (action == android.view.MotionEvent.ACTION_DOWN) began = now
+            val pointer = android.view.MotionEvent.PointerProperties().apply { id = 0; toolType = if (pen) android.view.MotionEvent.TOOL_TYPE_STYLUS else android.view.MotionEvent.TOOL_TYPE_FINGER }
+            val at = android.view.MotionEvent.PointerCoords().apply { this.x = area.boundsInRoot.left + area.boundsInRoot.width * x; y = area.boundsInRoot.center.y; pressure = 1f; size = 1f }
+            val source = if (pen) android.view.InputDevice.SOURCE_STYLUS else android.view.InputDevice.SOURCE_TOUCHSCREEN
+            val e = android.view.MotionEvent.obtain(began, now, action, 1, arrayOf(pointer), arrayOf(at), 0, 0, 1f, 1f, 0, 0, source, 0)
+            compose.runOnUiThread { if (action >= android.view.MotionEvent.ACTION_HOVER_MOVE) view.dispatchGenericMotionEvent(e) else view.dispatchTouchEvent(e) }
+            compose.waitForIdle()
+        }
+        fun line(pen: Boolean) {
+            event(pen, android.view.MotionEvent.ACTION_DOWN, 0.3f)
+            event(pen, android.view.MotionEvent.ACTION_MOVE, 0.5f)
+            event(pen, android.view.MotionEvent.ACTION_UP, 0.5f)
+        }
+        line(pen = false)
+        assertEquals(1, drawn.size)
+        line(pen = false) // At once again.
+        assertEquals(2, drawn.size)
+        // The pen only hovers, and the hand comes down.
+        event(true, android.view.MotionEvent.ACTION_HOVER_ENTER, 0.4f)
+        event(true, android.view.MotionEvent.ACTION_HOVER_MOVE, 0.45f)
+        event(true, android.view.MotionEvent.ACTION_HOVER_EXIT, 0.45f)
+        line(pen = false)
+        assertEquals(2, drawn.size)
+        line(pen = true)
+        assertEquals(3, drawn.size)
+        now += 4_000
+        line(pen = false)
+        assertEquals(3, drawn.size)
+        // The pen is put away.
+        now += 6_000
+        line(pen = false)
+        assertEquals(4, drawn.size)
+        // The hand touches first, then Android takes that touch back because the pen comes.
+        event(false, android.view.MotionEvent.ACTION_DOWN, 0.6f)
+        event(false, android.view.MotionEvent.ACTION_MOVE, 0.7f)
+        event(false, android.view.MotionEvent.ACTION_CANCEL, 0.7f)
+        assertEquals(4, drawn.size)
+        line(pen = true)
+        assertEquals(5, drawn.size)
+        assertEquals(2, drawn.last().points.size)
+    }
+
     @Test fun `without a pen, a finger draws`() {
         val picture = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFFEF7A.toInt()) }
         var drawn by mutableStateOf(emptyList<PenStroke>())
@@ -871,9 +925,7 @@ class ScreenTest {
         assertEquals(0, drawn().size)
         compose.onNodeWithText("Next").performClick()
         // Then only the drawing.
-        waitFor("Draw with the S Pen")
-        drag(finger, 0.3f, 0.5f, 0.7f, 0.5f)
-        assertEquals(0, drawn().size)
+        waitFor("Draw with the S Pen or a finger")
         drag(pen, 0.2f, 0.45f, 0.8f, 0.45f)
         assertEquals(PenStroke.Color.RED, drawn().single().color)
         val end = drawn().single().points.last().x
@@ -881,6 +933,7 @@ class ScreenTest {
         compose.onNodeWithContentDescription("White").performClick()
         drag(pen, 0.2f, 0.55f, 0.8f, 0.55f)
         drag(pen, 0.5f, 0.45f, 0.5f, 0.55f)
+        drag(finger, 0.3f, 0.5f, 0.7f, 0.5f) // The hand that holds the pen.
         assertEquals(listOf(PenStroke.Color.RED, PenStroke.Color.WHITE, PenStroke.Color.WHITE), drawn().map { it.color })
         shot("30-draw")
         compose.onNodeWithText("Undo").performClick()
