@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -137,20 +138,20 @@ private const val PEN_MILLIS = 5_000L
 private suspend fun PointerInputScope.detectLines(onMove: (List<Offset>) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit) = awaitPointerEventScope {
     var penSeen: Long? = null
     fun PointerInputChange.isPen() = type == PointerType.Stylus || type == PointerType.Eraser
-    suspend fun next() = awaitPointerEvent(PointerEventPass.Initial).also { event -> event.changes.lastOrNull { it.isPen() }?.let { penSeen = it.uptimeMillis } }
-    var event = next()
+    fun PointerEvent.noted() = also { event -> event.changes.lastOrNull { it.isPen() }?.let { penSeen = it.uptimeMillis } }
+    var event = awaitPointerEvent(PointerEventPass.Initial).noted()
     while (true) {
         val downs = event.changes.filter { it.changedToDown() }
         val down = downs.firstOrNull { it.isPen() } ?: downs.firstOrNull { touch -> penSeen.let { it == null || touch.uptimeMillis - it > PEN_MILLIS } }
         if (down == null) {
-            event = next()
+            event = awaitPointerEvent(PointerEventPass.Initial).noted()
             continue
         }
         down.consume()
         onMove(listOf(down.position))
         try {
             while (true) {
-                event = next()
+                event = awaitPointerEvent(PointerEventPass.Initial).noted()
                 val change = event.changes.firstOrNull { it.id == down.id }
                 // Android also takes a touch back when the pen comes, and then the change is consumed already.
                 if (!down.isPen() && (event.changes.any { it.isPen() } || change != null && !change.pressed && change.isConsumed)) {
@@ -161,7 +162,7 @@ private suspend fun PointerInputScope.detectLines(onMove: (List<Offset>) -> Unit
                 change?.consume()
                 if (change == null || !change.pressed) {
                     onEnd()
-                    event = next()
+                    event = awaitPointerEvent(PointerEventPass.Initial).noted()
                     break
                 }
             }
