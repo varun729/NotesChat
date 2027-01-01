@@ -180,6 +180,10 @@ class ScreenTest {
         waitFor("New note: Dentist, and in your calendar")
         waitFor("Alert 30 minutes before")
         shot("20-event")
+        compose.onAllNodesWithText("Open in calendar")[0].performClick()
+        val opened = org.robolectric.Shadows.shadowOf(context as android.app.Application).nextStartedActivity
+        assertEquals(android.content.Intent.ACTION_VIEW to dev.noteschat.data.PhoneCalendar.uri(dentist.id), opened.action to opened.data)
+        assertNull(opened.`package`) // The default app, not one of a brand.
         compose.onNodeWithText("Undo").performClick()
         waitFor("Taken back from Dentist")
         assertNull(phone.get(dentist.id))

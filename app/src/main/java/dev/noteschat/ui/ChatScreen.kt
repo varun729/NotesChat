@@ -4,6 +4,7 @@ import java.time.LocalDate
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -625,18 +626,16 @@ private fun OpenEntry(entry: Entry) {
     val context = LocalContext.current
     TextButton(
         onClick = {
-            val open = Intent(Intent.ACTION_VIEW, PhoneCalendar.uri(entry.id))
+            // In the calendar app that the user has chosen as default. Without one, Android asks.
             try {
-                context.startActivity(Intent(open).setPackage(SAMSUNG_CALENDAR))
+                context.startActivity(Intent(Intent.ACTION_VIEW, PhoneCalendar.uri(entry.id)))
             } catch (_: ActivityNotFoundException) {
-                runCatching { context.startActivity(open) }
+                Toast.makeText(context, "No calendar app was found.", Toast.LENGTH_LONG).show()
             }
         },
         contentPadding = PaddingValues(0.dp),
     ) { Text("Open in calendar") }
 }
-
-private const val SAMSUNG_CALENDAR = "com.samsung.android.calendar"
 
 @Composable
 private fun ProposalCard(card: Card.Proposal, onConfirm: () -> Unit, onCancel: () -> Unit) {
