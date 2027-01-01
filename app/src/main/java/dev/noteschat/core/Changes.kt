@@ -172,7 +172,7 @@ class ChangeApplier(private val notes: EditableNotes, private val agenda: Editab
     fun apply(card: Card.Proposal): Boolean {
         if (card.calendar.isEmpty()) return apply(card.change).also { if (it) follow(card.change) }
         val calendar = agenda ?: return false
-        if (card.calendar.any { calendar.get(it.before.id)?.let { now -> now.own && !now.repeats && now.sameAs(it.before) } != true }) return false
+        if (card.calendar.any { calendar.get(it.before.id)?.let { now -> now.removable && now.sameAs(it.before) } != true }) return false
         val putBack = reversibly(card.change) ?: return false
         val done = mutableListOf<EntryChange>()
         val all = card.calendar.all { c ->
@@ -267,7 +267,7 @@ class ChangeApplier(private val notes: EditableNotes, private val agenda: Editab
         val calendar = agenda ?: return false
         // If the user has deleted the entry already, only the line is left to take back.
         val there = calendar.get(entry.id)
-        if (there != null && !(there.own && !there.repeats && there.sameAs(entry))) return false
+        if (there != null && !(there.removable && there.sameAs(entry))) return false
         val before = notes.get(card.noteId) ?: return false
         val putBack = (if (card.createdNote && before.body == card.text) delete(before) else if (undoText(card)) restore(before) else null) ?: return false
         if (there != null && !attempt { calendar.remove(entry) }) {
@@ -284,10 +284,15 @@ class ChangeApplier(private val notes: EditableNotes, private val agenda: Editab
     /** Makes an entry that had to wait for the calendar. Null if the calendar does not take it. */
     fun schedule(card: Card.Unscheduled, now: java.time.LocalDateTime): Scheduled? {
         val calendar = agenda?.takeIf { it.open } ?: return null
-        val wanted = card.entry.run { copy(alertMinutes = Entry.alertFor(start, allDay, reminder, now)) }
+        val wanted = card.entry.run {
+            // A series can still begin at its next day.
+            if (rule == null) copy(alertMinutes = Entry.alertFor(start, allDay, reminder, now))
+            else (rule.first(start.toLocalDate(), start.toLocalTime(), now) ?: return null).let { copy(start = it, end = it + java.time.Duration.between(start, end)) }
+        }
         // The user may have added it in the calendar app in the meantime.
         val there = calendar.between(wanted.start, wanted.start.plusMinutes(1))
-            .find { it.own && !it.repeats && it.start == wanted.start && NoteSearch.tokens(it.title) == NoteSearch.tokens(wanted.title) }
+            .find { it.own && it.repeats == wanted.repeats && it.start == wanted.start && NoteSearch.tokens(it.title) == NoteSearch.tokens(wanted.title) }
+            ?.let { if (it.repeats) calendar.get(it.id)?.takeIf { s -> s.sameAs(wanted) } else it }
         val entry = there ?: calendar.add(wanted) ?: return null
         val note = (listOfNotNull(notes.get(card.noteId)) + notes.all()).firstOrNull { n -> n.lines.count { it == card.line } == 1 } ?: return Scheduled(entry, null)
         val line = EventLine.of(card.words, entry)

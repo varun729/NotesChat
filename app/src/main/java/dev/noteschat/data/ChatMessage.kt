@@ -98,12 +98,12 @@ object CardJson {
     }
 
     private fun encode(e: Entry): JSONObject = JSONObject().put("id", e.id).put("title", e.title).put("start", Entry.store(e.start, e.allDay)).put("end", Entry.store(e.end, e.allDay))
-        .put("allDay", e.allDay).put("place", e.place).put("reminder", e.reminder).put("alert", e.alertMinutes)
+        .put("allDay", e.allDay).put("place", e.place).put("reminder", e.reminder).put("alert", e.alertMinutes).put("rule", e.rule?.rule(e.allDay))
 
     private fun entry(o: JSONObject) = Entry(
         o.getLong("id"), o.getString("title"), Entry.restore(o.getString("start")), Entry.restore(o.getString("end")),
         o.getBoolean("allDay"), o.getString("place"), reminder = o.getBoolean("reminder"), alertMinutes = if (o.has("alert")) o.getInt("alert") else null,
-    )
+    ).let { e -> if (o.has("rule")) e.copy(repeats = true, rule = dev.noteschat.core.Repeat.parse(o.getString("rule"))) else e }
 
     private fun encode(change: Change): JSONObject {
         val json = JSONObject().put("note", change.noteId).put("title", change.noteTitle)

@@ -117,7 +117,7 @@ class ReviewTest {
     @Test fun `no day is guessed, and the past is no event`() {
         assertNull(event("dentist jumme ko 5 baje", form("Friday", "5")))
         assertNull(event("last Friday I met Ravi at 5 pm", form("no day", "5")))
-        assertNull(event("piano every Saturday at 11 am", form("Saturday", "11", "am")))
+        assertEquals("every Saturday, 11:00 am, from Sat 2 Jan 2027", event("piano every Saturday at 11 am", form("Saturday", "11", "am"))!!.whenText)
     }
 
     @Test fun `a weekday that the model made up does not matter`() {

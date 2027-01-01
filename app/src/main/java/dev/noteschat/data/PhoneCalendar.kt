@@ -14,6 +14,8 @@ import android.provider.CalendarContract.Reminders
 import dev.noteschat.core.EditableAgenda
 import dev.noteschat.core.Entry
 import dev.noteschat.core.Log
+import dev.noteschat.core.Repeat
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -71,12 +73,14 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
             arrayOf(
                 Events._ID, Events.TITLE, Events.DTSTART, Events.DTEND, Events.ALL_DAY, Events.EVENT_LOCATION,
                 Events.CALENDAR_ID, Events.CALENDAR_DISPLAY_NAME, Events.RRULE, Events.RDATE, Events.AVAILABILITY,
-                Events.ORIGINAL_ID, Events.ORIGINAL_SYNC_ID,
+                Events.ORIGINAL_ID, Events.ORIGINAL_SYNC_ID, Events.DURATION,
             ),
             "${Events._ID} = ? AND ${Events.DELETED} = 0", arrayOf("$id"), null,
         ) {
             // One moved day of a series has no rule of its own, only a link to the series.
-            entry(own).let { if (getString(11).isNullOrEmpty() && getString(12).isNullOrEmpty()) it else it.copy(repeats = true) }
+            entry(own).let { if (getString(11).isNullOrEmpty() && getString(12).isNullOrEmpty()) it else it.copy(repeats = true, rule = null) }
+                // A series has a length instead of an end.
+                .let { e -> if (isNull(3)) length(getString(13))?.let { e.copy(end = e.start + it) } ?: e else e }
         }.firstOrNull()?.copy(alertMinutes = alertOf(id))
     }
 
@@ -108,7 +112,7 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
     }
 
     override fun change(before: Entry, after: Entry): Boolean {
-        if (!mayWrite(before)) return false
+        if (!mayWrite(before) || before.repeats) return false
         val values = times(after).apply { put(Events.TITLE, after.title) }
         if (context.contentResolver.update(uri(before.id), values, null, null) != 1) return false
         val done = after.title.startsWith(Entry.DONE) && !before.title.startsWith(Entry.DONE)
@@ -126,7 +130,7 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
     /** Only an entry of this app's calendar, and only if it is still as expected. */
     private fun mayWrite(expected: Entry): Boolean {
         val now = get(expected.id) ?: return false
-        return now.own && !now.repeats && now.sameAs(expected)
+        return now.removable && now.sameAs(expected)
     }
 
     private fun alertOf(event: Long): Int? =
@@ -145,7 +149,13 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
         // Android wants all-day events to begin and end at midnight in UTC.
         put(Events.EVENT_TIMEZONE, if (entry.allDay) "UTC" else ZoneId.systemDefault().id)
         put(Events.DTSTART, if (entry.allDay) entry.start.toInstant(ZoneOffset.UTC).toEpochMilli() else millis(entry.start))
-        put(Events.DTEND, if (entry.allDay) entry.end.toInstant(ZoneOffset.UTC).toEpochMilli() else millis(entry.end))
+        if (entry.rule == null) put(Events.DTEND, if (entry.allDay) entry.end.toInstant(ZoneOffset.UTC).toEpochMilli() else millis(entry.end))
+        else {
+            // Android refuses a series that has an end instead of a length.
+            put(Events.RRULE, entry.rule.rule(entry.allDay))
+            val length = Duration.between(entry.start, entry.end)
+            put(Events.DURATION, if (entry.allDay) "P${length.toDays()}D" else "P${length.seconds}S")
+        }
     }
 
     private fun Cursor.entry(own: Long?): Entry {
@@ -156,8 +166,13 @@ class PhoneCalendar(private val context: Context) : EditableAgenda {
             getLong(0), getString(1).orEmpty(), start, if (isNull(3)) start.plusHours(1) else time(3), allDay, getString(5).orEmpty(),
             getString(7).orEmpty(), own = getLong(6) == own, repeats = !getString(8).isNullOrEmpty() || !getString(9).isNullOrEmpty(),
             reminder = getInt(10) == Events.AVAILABILITY_FREE && !allDay,
+            rule = getString(8)?.takeIf { getString(9).isNullOrEmpty() }?.let(Repeat::parse),
         )
     }
+
+    /** Such as "P900S", "PT15M" or "P1D". */
+    private fun length(text: String?): Duration? = Regex("P(?:(\\d+)W)?(?:(\\d+)D)?T?(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?").matchEntire(text.orEmpty())
+        ?.groupValues?.drop(1)?.map { it.toLongOrNull() ?: 0 }?.let { (w, d, h, m, s) -> Duration.ofDays(w * 7 + d).plusHours(h).plusMinutes(m).plusSeconds(s) }
 
     private fun millis(time: LocalDateTime) = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 

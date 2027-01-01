@@ -86,6 +86,7 @@ internal val TUTORIAL = listOf(
         listOf(
             Example("Dentist on Tuesday at 4", "An event, with an alert before"),
             Example("Remind me tomorrow at 11 to call the bank", "A reminder at 11"),
+            Example("Remind me every Tuesday and Thursday at 6 pm to water the plants", "A reminder that repeats"),
             Example("What's on this week?", "Looks in your calendar"),
             Example("Wake me at 6 am", "An alarm in your Clock app, after you tap Set alarm"),
         ),

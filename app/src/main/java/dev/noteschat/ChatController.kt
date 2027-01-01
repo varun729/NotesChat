@@ -1787,7 +1787,7 @@ class ChatController(private val context: Context, private val appLogs: AppLogs 
             val card = message.cards.firstOrNull { it is Card.Unscheduled && it.id == cardId && it.status == ProposalStatus.PENDING } as Card.Unscheduled? ?: return@edit message
             val now = LocalDateTime.now()
             fun settled(status: ProposalStatus, entry: Entry = card.entry) = message.copy(cards = message.cards.map { if (it.id == cardId) card.copy(status = status, entry = entry) else it })
-            if (card.entry.run { if (allDay) end else start } <= now) return@edit settled(ProposalStatus.OUTDATED)
+            if (card.entry.run { if (rule != null) rule.first(start.toLocalDate(), start.toLocalTime(), now) == null else (if (allDay) end else start) <= now }) return@edit settled(ProposalStatus.OUTDATED)
             val done = try {
                 applier().schedule(card, now)
             } catch (e: Exception) {

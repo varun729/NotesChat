@@ -23,23 +23,30 @@ data class Entry(
     /** Alerts at its time and does not count as busy. */
     val reminder: Boolean = false,
     val alertMinutes: Int? = null,
+    /** How it comes back. An entry that [repeats] without one has a rule that this app does not know. */
+    val rule: Repeat? = null,
 ) {
     /** Whether this is still what the user was shown. */
-    fun sameAs(other: Entry) = title == other.title && start == other.start && end == other.end && allDay == other.allDay
+    fun sameAs(other: Entry) = title == other.title && start == other.start && end == other.end && allDay == other.allDay &&
+        (rule?.sameAs(other.rule) ?: (other.rule == null))
+
+    /** One day of a series, or a series with an unknown rule, is left to the calendar app. */
+    val removable get() = own && (!repeats || rule != null)
 
     /** When it ends, if that is worth saying, such as "5:30 pm". */
     val endText: String? get() = if (allDay || reminder) null else
         end.format(CLOCK).lowercase() + if (java.time.Duration.between(start, end) >= java.time.Duration.ofDays(1)) " on ${end.format(DAY)}" else ""
 
     /** For the user, such as "Tue 29 Dec 2026, 4:00 pm". */
-    val whenText: String get() = start.format(DAY) + if (allDay) "" else ", " + start.format(CLOCK).lowercase()
+    val whenText: String get() = rule?.let { it.words(start.toLocalDate()) + (if (allDay) "" else ", " + start.format(CLOCK).lowercase()) + ", from " + start.format(DAY) }
+        ?: (start.format(DAY) + if (allDay) "" else ", " + start.format(CLOCK).lowercase())
 
     /** For the model. */
     val forModel: String get() = "[event $id] ${start.format(MODEL_DAY)} " +
         (if (allDay) "all day" else "${start.toLocalTime()}-${end.toLocalTime()}") + " ${flat(title)}" +
         listOfNotNull(
             place.takeIf { it.isNotBlank() }?.let { "at ${flat(it)}" },
-            "repeats".takeIf { repeats },
+            if (repeats) "repeats" + rule?.let { " ${it.words(start.toLocalDate())}" }.orEmpty() else null,
             "read only, in calendar ${flat(calendar)}".takeIf { !own },
         ).joinToString("; ").let { if (it.isEmpty()) "" else " ($it)" }
 
@@ -240,6 +247,9 @@ object DateCheck {
 
     /** "Weekly sync Monday at 10" may mean one or all of them. It becomes one entry, and the user is told. */
     fun maybeRepeats(message: String) = periodic.containsMatchIn(message)
+
+    private val next = words("tomorrow|kal|कल")
+    fun saysTomorrow(message: String) = next.containsMatchIn(message)
 
     fun namesMorning(message: String) = morning.containsMatchIn(message)
 

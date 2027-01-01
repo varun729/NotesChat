@@ -137,12 +137,11 @@ class AgendaTest {
         assertEquals(LocalTime.of(14, 5), DateCheck.parseTime("14:05:00"))
     }
 
-    @Test fun `the past and repeating events stay in the notes`() {
+    @Test fun `the past stays in the notes, and a repeating event repeats`() {
         save("lunch was at 12 today", "text" to "Lunch", "title" to "Lunch", "date" to "2026-12-25", "time" to "12:00")
         save("piano every Saturday at 11", "text" to "Piano", "title" to "Piano", "date" to "2026-12-26", "time" to "11:00")
-        assertTrue(agenda.map.isEmpty())
-        assertEquals(2, cards.filterIsInstance<Card.Added>().size)
-        assertTrue(cards.all { it is Card.Added && it.entry == null })
+        assertEquals("every Saturday, 11:00 am, from Sat 26 Dec 2026", agenda.map.values.single().whenText)
+        assertEquals(listOf(false, true), cards.filterIsInstance<Card.Added>().map { it.entry != null })
     }
 
     @Test fun `the same event is not added twice`() {

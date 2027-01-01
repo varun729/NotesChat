@@ -1,0 +1,18 @@
+NOTE|Shopping list|milk;eggs;coffee
+NOTE|Kavya school|Class teacher is Ms Iyer;School bus number 14
+NOTE|Guest wifi|Guest wifi password is mango-4471
+EVENT|Dentist|2026-12-29T16:00|60|own|Dentist with Dr Rao on Tuesday at 4|Dentist
+T|repeat||remind me every day at 9 pm to take my medicine|ev~medicine~2026-12-25T21:00~remind~*~every day
+T|repeat||set a recurring reminder for 6:30 am on Sunday, Tuesday, Thursday, and Saturday to water the plants. This never ends.|ev~plants~2026-12-26T06:30~remind~*~every Tuesday, Thursday, Saturday and Sunday
+T|repeat||har mangalwar aur guruwar shaam 5 baje tennis class yaad dilana|ev~tennis~2026-12-29T17:00~remind~*~every Tuesday and Thursday
+T|repeat||remind me on the 5th of every month at 10 am to pay the rent|ev~rent~2027-01-05T10:00~remind~*~every month on the 5th
+T|repeat||remind me on weekdays at 8:30 am to pack the lunch box|ev~lunch~2026-12-28T08:30~remind~*~Monday to Friday
+T|repeat||roz raat 10 baje darwaza lock karne ka reminder laga do|ev~lock~2026-12-25T22:00~remind~*~every day
+T|repeat||remind me every alternate Saturday at 9 am to clean the car|ev~car~2026-12-26T09:00~remind~*~every 2 weeks on Saturday
+T|repeat||remind me every year on 12 March about our anniversary|ev~anniversary~2027-03-12T09:00~remind~*~every year on 12 March
+T|repeat||piano class every Wednesday from 5 to 6 pm|ev~piano~2026-12-30T17:00~event~*~every Wednesday
+T|repeat||remind me every 2 hours to drink water|add~*~water
+T|repeat||remind me every day at 8 am for 10 days to take the antibiotic|ev~antibiotic~2026-12-26T08:00~remind~*~every day until 3 Jan 2027
+T|once||remind me tomorrow at 11 to call the bank|ev~bank~2026-12-26T11:00~remind
+T|once||Haircut tomorrow at 6 pm|ev~haircut~2026-12-26T18:00
+T|fact||the milkman comes every day|add~*~milkman

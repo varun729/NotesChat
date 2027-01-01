@@ -47,7 +47,7 @@ object E2e {
     }
 
     fun show(c: Card) = when (c) {
-        is Card.Added -> "ADD(${c.noteTitle}: ${c.text.replace("\n", "/")})${c.entry?.let { " EVENT(${it.title} ${it.start}${if (it.allDay) " all day" else ""}${if (it.reminder) " remind" else ""})" }.orEmpty()}"
+        is Card.Added -> "ADD(${c.noteTitle}: ${c.text.replace("\n", "/")})${c.entry?.let { " EVENT(${it.title} ${it.start}${if (it.allDay) " all day" else ""}${if (it.reminder) " remind" else ""}${it.rule?.let { r -> " " + r.words(it.start.toLocalDate()) }.orEmpty()})" }.orEmpty()}"
         is Card.Proposal -> "ASK(${c.change.describe()})${c.calendar.joinToString("") { " EVENT(${it.before.title} -> ${it.after?.let { e -> "${e.title} ${e.start}" } ?: "gone"})" }}"
         is Card.Duplicate -> "DUP(${c.text})"
         is Card.Similar -> "SIM"
@@ -76,9 +76,9 @@ object E2e {
                 "ren" -> change { it is Change.RenameNote && it.noteTitle == p[1] && has(it.newTitle, p[2]) }
                 "rule" -> take { it is Card.Added && it.noteId == WithInstructions.ID && has(it.text, p[1]) }
                 "ans" -> has(answer, p[1])
-                // ev~title~start~remind, allday or event~note title
-                "ev" -> take { it is Card.Added && it.entry != null && has(it.entry!!.title + " " + it.text, p[1]) && "${it.entry!!.start}" == p[2] &&
-                    (p.size < 4 || p[3] == (if (it.entry!!.allDay) "allday" else if (it.entry!!.reminder) "remind" else "event")) && (p.size < 5 || it.noteTitle == p[4]) }
+                // ev~title~start~remind, allday or event~note title or *~how it repeats
+                "ev" -> take { it is Card.Added && it.entry != null && has(it.entry!!.title + " " + it.text, p[1]) && "${it.entry!!.start}" == p[2] && it.entry!!.rule?.words(it.entry!!.start.toLocalDate()).orEmpty() == p.getOrNull(5).orEmpty() &&
+                    (p.size < 4 || p[3] == (if (it.entry!!.allDay) "allday" else if (it.entry!!.reminder) "remind" else "event")) && (p.size < 5 || p[4] == "*" || it.noteTitle == p[4]) }
                 "move" -> take { it is Card.Proposal && it.calendar.any { c -> has(c.before.title, p[1]) && "${c.after?.start}" == p[2] } }
                 "done" -> take { it is Card.Proposal && it.calendar.any { c -> has(c.before.title, p[1]) && c.after?.title.orEmpty().startsWith("✓") } }
                 "gone" -> take { it is Card.Proposal && it.calendar.any { c -> has(c.before.title, p[1]) && c.after == null } }

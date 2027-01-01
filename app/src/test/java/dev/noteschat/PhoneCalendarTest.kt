@@ -71,6 +71,28 @@ class PhoneCalendarTest {
         assertEquals("2026-12-29T10:30:00Z", java.time.Instant.ofEpochMilli(utc).toString())
     }
 
+    @Test fun `a series has a rule and a length, and is deleted as a whole`() {
+        own()
+        val rule = dev.noteschat.core.Repeat(dev.noteschat.core.Repeat.Unit.WEEK, 1, listOf(java.time.DayOfWeek.TUESDAY, java.time.DayOfWeek.THURSDAY))
+        val pills = Entry(0, "Pills", at, at.plusMinutes(15), reminder = true, alertMinutes = 0, repeats = true, rule = rule)
+        val saved = phone.add(pills)!!
+        provider.db.rawQuery("SELECT rrule, duration, dtend FROM raw", null).use {
+            it.moveToFirst()
+            assertEquals(listOf("FREQ=WEEKLY;BYDAY=TU,TH", "P900S", null), listOf(it.getString(0), it.getString(1), it.getString(2)))
+        }
+        assertEquals(pills.copy(id = saved.id, calendar = "notes chat"), phone.get(saved.id))
+        assertEquals(saved, dev.noteschat.data.CardJson.decode(dev.noteschat.data.CardJson.encode(listOf(dev.noteschat.core.Card.Added("a", 1, "n", "t", false, entry = saved)))).filterIsInstance<dev.noteschat.core.Card.Added>().single().entry)
+        assertEquals(false, phone.change(saved, saved.copy(start = at.plusHours(1), end = at.plusHours(2))))
+        // A calendar that syncs may write the same rule in another way, but another rule is another series.
+        provider.db.execSQL("UPDATE raw SET rrule = 'FREQ=WEEKLY;WKST=MO;BYDAY=TH,TU', duration = 'PT15M'")
+        assertTrue(phone.get(saved.id)!!.sameAs(saved))
+        provider.db.execSQL("UPDATE raw SET rrule = 'FREQ=DAILY'")
+        assertEquals(false, phone.remove(saved))
+        provider.db.execSQL("UPDATE raw SET rrule = 'FREQ=WEEKLY;BYDAY=TU,TH'")
+        assertTrue(phone.remove(saved))
+        assertNull(phone.get(saved.id))
+    }
+
     @Test fun `an all-day entry is on its day only`() {
         own()
         val day = at.toLocalDate().atStartOfDay()

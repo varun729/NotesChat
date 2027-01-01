@@ -197,7 +197,8 @@ class NoteTools(
     private fun scheduleAsIs(): Boolean {
         val names = DateCheck.namesDay(userMessage)
         val time = DateCheck.clockTime(userMessage)
-        val day = DateCheck.day(userMessage, today) ?: today.takeIf { !names && time != null }
+        val repeats = Repeat.isAsked(userMessage)
+        val day = DateCheck.day(userMessage, today) ?: today.takeIf { !names && time != null || repeats }
         val request = userMessage.oneLine()
         val event = when {
             day == null || DateCheck.namesTime(userMessage) && time == null -> return false
@@ -206,7 +207,7 @@ class NoteTools(
             else -> request.replace(asking, "").ifBlank { request }.let { mapOf("text" to it, "title" to it, "remind" to true) }
         }
         return try {
-            makeEvent(event + ("date" to "$day") + if (time != null) mapOf("time" to time) else emptyMap())
+            makeEvent(event + (if (repeats && DateCheck.day(userMessage, today) == null) emptyMap() else mapOf("date" to "$day")) + if (time != null) mapOf("time" to time) else emptyMap())
             _refused.clear()
             wrote = true
             true
@@ -240,7 +241,9 @@ class NoteTools(
             name in setOf("replace_line", "delete_lines", "delete_note") && args.int("note_id")?.toLong() == WithInstructions.ID
         if (alters && onlyAddsRule) fail("The user only wants to add a rule. Use add_instruction and leave the others as they are")
         if (agenda != null && name in setOf("create_note", "append_to_note") && !askedForEvent && kind in setOf(Kind.SAVE, Kind.SEVERAL) &&
-            (DateCheck.namesDay(args["text"]?.toString().orEmpty()) || DateCheck.namesTime(userMessage) && DateCheck.asksReminder(userMessage)) && !DateCheck.repeats(userMessage) && !toInstructions
+            (DateCheck.namesDay(args["text"]?.toString().orEmpty()) || (DateCheck.namesTime(userMessage) || Repeat.isAsked(userMessage)) && DateCheck.asksReminder(userMessage) || Repeat.isAsked(userMessage) && DateCheck.namesTime(userMessage)) &&
+            // "Milk comes every day" is a fact. With a time or as a reminder, it belongs in the calendar.
+            (!Repeat.isAsked(userMessage) || DateCheck.namesTime(userMessage) || DateCheck.asksReminder(userMessage)) && !toInstructions
         ) {
             askedForEvent = true
             fail("This names a day or time. If it happens or is due then, use save_event instead. The app finds out the day and time by itself. If not, call $name again")
@@ -308,12 +311,23 @@ class NoteTools(
         val remind = args["remind"]?.toString().equals("true", ignoreCase = true) && DateCheck.asksReminder(userMessage)
         // With several events in one message, what is said about one does not hold for the others.
         val own = if (DateCheck.times(userMessage) > 1) text else userMessage
-        val date = date(args)
+        val repeating = Repeat.isAsked(own)
+        // "Every Tuesday and Thursday" names two days, and the rule takes care of them.
+        val date = date(args, check = !repeating)
         val clock = time(args, "time") ?: if (remind) time(mapOf("time" to DateCheck.clockTime(userMessage)), "time") else null
-        if (date == null && clock == null && args["unsure"] != true) fail("The message gives no day or time for this. Save it with create_note or append_to_note")
+        if (date == null && clock == null && args["unsure"] != true && !repeating) fail("The message gives no day or time for this. Save it with create_note or append_to_note")
         // A reminder needs a time to alert at. The card shows which one it got.
         val nextHour = now.truncatedTo(java.time.temporal.ChronoUnit.HOURS).plusHours(1)
+        val asked = if (repeating) Repeat.read(own, date, today) else null
+        val rule = asked?.repeat
+        // Without a time, only a reminder or a yearly day is clear enough to come back in the calendar.
+        val vague = rule != null && clock == null && !remind && rule.unit != Repeat.Unit.YEAR && !calendarNamed.containsMatchIn(userMessage)
+        val begins = if (rule == null || vague) null else {
+            val from = asked.from ?: date?.takeIf { rule.unit == Repeat.Unit.YEAR || rule.unit == Repeat.Unit.DAY && it > today && DateCheck.saysTomorrow(own) } ?: today
+            rule.first(from, clock ?: if (remind) LocalTime.of(9, 0) else LocalTime.MIDNIGHT, now)
+        }
         val start = when {
+            begins != null -> begins
             clock != null -> DateCheck.moment(date, clock, userMessage, now)
             !remind -> (date ?: today).atStartOfDay()
             else -> if ((date ?: today) == today && now.hour >= 9) nextHour else (date ?: today).atTime(9, 0)
@@ -321,9 +335,11 @@ class NoteTools(
         val time = start.toLocalTime().takeIf { clock != null || remind }
         // The text goes in the note in any case. Asking the model again would not make the day any clearer.
         val reason = when {
-            DateCheck.repeats(own) -> "Repeating events are not possible yet, so this is only in your notes."
-            args["unsure"] == true -> "I am not sure which day you mean, so this is only in your notes. Say the date to get a calendar entry."
-            DateCheck.isPast(own) || (if (time == null) start.plusDays(1) else start) <= now -> "That time has passed, so this is only in your notes."
+            asked?.problem != null -> asked.problem
+            vague -> "No time was given, so this is only in your notes. To repeat it in the calendar, say for example \"remind me every Monday at 8\"."
+            rule != null && begins == null -> "Its last day comes before the first one, so this is only in your notes."
+            args["unsure"] == true && rule == null -> "I am not sure which day you mean, so this is only in your notes. Say the date to get a calendar entry."
+            rule == null && DateCheck.isPast(own) || (if (time == null) start.plusDays(1) else start) <= now -> "That time has passed, so this is only in your notes."
             else -> null
         }
         val end = when {
@@ -331,15 +347,18 @@ class NoteTools(
             remind -> start.plusMinutes(15)
             else -> args.text("end_time", allowBlank = true).let(DateCheck::parseTime)?.let { endAfter(start, it) } ?: start.plusHours(1)
         }
-        val alert = Entry.alertFor(start, allDay = time == null, reminder = remind, now)
+        // The first time may be very near, but the alert is for all the others too.
+        val alert = Entry.alertFor(start, allDay = time == null, reminder = remind, if (rule == null) now else start.minusDays(2))
         val found = if (reason != null) null else try {
             calendar.between(start, start.plusMinutes(1))
         } catch (_: RuntimeException) {
             emptyList() // Then adding will fail too, and the text goes in the note.
         }.find { it.own && it.start == start && NoteSearch.tokens(it.title) == NoteSearch.tokens(title) }
         // One day of a series belongs to all the others, so no line is tied to it.
-        val series = found != null && (found.repeats || calendar.get(found.id)?.repeats != false)
-        val same = found.takeIf { !series }
+        val whole = found?.let { calendar.get(it.id) }
+        val equal = rule != null && whole?.rule?.sameAs(rule) == true
+        val series = found != null && rule == null && (found.repeats || whole?.repeats != false)
+        val same = if (rule != null) whole.takeIf { equal } else found.takeIf { !series }
         if (same != null && same.id in madeNow) return mapOf("status" to "already saved")
         val place = same?.let(::lineOf)
         val known = place != null && if (long == null) NoteSearch.tokens(EventLine.words(place.second.text)).containsAll(NoteSearch.tokens(words)) else long in place.first.body
@@ -348,7 +367,7 @@ class NoteTools(
             return mapOf("status" to "Nothing was added, because the calendar and the note already have exactly this")
         }
         // The entry is there, but the user has said something new about it, which goes in the note.
-        val wanted = Entry(0, title, start, end, time == null, args.text("place", allowBlank = true).oneLine().takeIf { Numbers.unknown(it, this.known).isEmpty() }.orEmpty(), reminder = remind, alertMinutes = alert)
+        val wanted = Entry(0, title, start, end, time == null, args.text("place", allowBlank = true).oneLine().takeIf { Numbers.unknown(it, this.known).isEmpty() }.orEmpty(), reminder = remind, alertMinutes = alert, repeats = rule != null, rule = rule)
         val entry = same ?: if (series || reason != null) null else try {
             calendar.add(wanted)
         } catch (e: Exception) {
@@ -375,11 +394,11 @@ class NoteTools(
         if (entry != null && place == null) links?.put(EventLink(entry.id, note.id, line, entry.title, entry.start, entry.allDay))
         onCard(Card.Added(newId(), note.id, note.title, body, created, entry = entry.takeIf { same == null }))
         if (entry == null && reason == null && !series) onCard(Card.Unscheduled(newId(), wanted, note.id, note.title, line, words))
-        return if (found != null) mapOf("status" to "Saved in the note. The calendar had this event already", "note_id" to note.id)
+        return if (same != null || series) mapOf("status" to "Saved in the note. The calendar had this event already", "note_id" to note.id)
         else if (reason != null) mapOf("status" to "Saved in the note only", "tell the user" to reason, "note_id" to note.id)
         else if (entry == null) mapOf("status" to "Saved in the note, but the calendar entry could not be made", "note_id" to note.id)
         else mapOf("status" to "Saved in the note and the calendar", "when" to entry.whenText, "event_id" to entry.id, "note_id" to note.id) +
-            if (DateCheck.maybeRepeats(userMessage)) mapOf("tell the user" to "This is one entry, for this day only") else emptyMap()
+            if (rule == null && DateCheck.maybeRepeats(userMessage)) mapOf("tell the user" to "This is one entry, for this day only") else emptyMap()
     }
 
     /** The next moment after [start] with this time on the clock. "9 to 6" ends in the evening, "10 pm to 2" in the night. */
@@ -398,6 +417,7 @@ class NoteTools(
     }
 
     private fun changeEvent(before: Entry, args: Map<String, Any?>): Map<String, Any?> {
+        if (before.repeats) fail("A repeating event can be moved only in the calendar app. Here the user can only delete it and add a new one. Tell the user")
         val done = args["done"]?.toString().equals("true", ignoreCase = true)
         val date = date(args, check = false) ?: before.start.toLocalDate()
         // "Move the Tuesday dentist" names the old day. If the old day is not the one named, the new one should be.
@@ -439,7 +459,8 @@ class NoteTools(
     private fun cancelEvent(before: Entry): Map<String, Any?> {
         val change = lineOf(before)?.let { (note, line) -> Change.DeleteLines(note.id, note.title, listOf(line)) }
             ?: Change.EventOnly(before.id, before.title)
-        return propose(change, listOf(EntryChange(before, null)))
+        return propose(change, listOf(EntryChange(before, null))) +
+            if (before.rule != null) mapOf("tell the user" to "This deletes all its days. A single day can only be deleted in the calendar app") else emptyMap()
     }
 
     /** An event that the model may suggest to change. */
@@ -447,7 +468,7 @@ class NoteTools(
         val id = args.int("event_id") ?: fail("event_id is missing")
         val entry = agenda?.get(id.toLong()) ?: fail("There is no event $id. Use find_events to find the right one")
         if (!entry.own) fail("That event is in the calendar ${entry.calendar}, which this app only reads. Tell the user to change it in the calendar app")
-        if (entry.repeats) fail("Repeating events can only be changed in the calendar app. Tell the user")
+        if (!entry.removable) fail("This repeating event can only be changed in the calendar app. Tell the user")
         return entry
     }
 
@@ -457,7 +478,7 @@ class NoteTools(
     private fun entriesOf(lines: List<String>): List<EntryChange> {
         val calendar = agenda ?: return emptyList()
         return links?.all().orEmpty().filter { it.line in lines }.mapNotNull { calendar.get(it.event) }
-            .filter { it.end > now && it.own && !it.repeats }.map { EntryChange(it, null) }
+            .filter { (it.end > now || it.rule != null) && it.removable }.map { EntryChange(it, null) }
     }
 
     /** With [check], each date that does not fit the message is doubted once. The model may insist, because this can be wrong too. */
@@ -688,6 +709,7 @@ class NoteTools(
     companion object {
         /** The model writes this instead of retyping a long message, so long text is saved verbatim. */
         private val CHANGING = setOf("replace_line", "delete_lines", "delete_note", "rename_note", "change_event", "cancel_event")
+        private val calendarNamed = Regex("(?i)\\bcalend[ae]r\\b|कैलेंडर")
         const val MESSAGE_TOKEN = "\$MESSAGE"
         const val REMINDERS = "Reminders"
         private val SAVING = setOf("create_note", "append_to_note", "save_event")
